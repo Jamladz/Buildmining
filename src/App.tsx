@@ -24,6 +24,8 @@ import {
   LogOut,
   Loader2,
   Zap,
+  Snowflake,
+  Crown,
 } from 'lucide-react';
 import './types/telegram';
 import type { TelegramWebAppUser } from './types/telegram';
@@ -31,12 +33,33 @@ import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 
 type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'extra_1' | 'extra_2';
 
+type BoostPackId = 1 | 2 | 3;
+
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const MINING_REWARD_PER_24H = 120; // Base 120 BUILD per 24 hours
 const STORAGE_KEY_MINING = 'build_mining_state_v1';
-const STORAGE_KEY_NFT_BOOST_1 = 'build_mining_nft_boost_pack_1_v1';
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
-const NFT_BOOST_PACK_1_AMOUNT_NANOTON = '1000000000'; // 1 TON in nanotons
+
+const NFT_BOOST_PACK_CONFIG: Record<
+  BoostPackId,
+  { amountNanoton: string; storageKey: string; bonusPer24h: number }
+> = {
+  1: {
+    amountNanoton: '1000000000', // 1 TON
+    storageKey: 'build_mining_nft_boost_pack_1_v1',
+    bonusPer24h: 120,
+  },
+  2: {
+    amountNanoton: '2000000000', // 2 TON
+    storageKey: 'build_mining_nft_boost_pack_2_v1',
+    bonusPer24h: 240,
+  },
+  3: {
+    amountNanoton: '5000000000', // 5 TON
+    storageKey: 'build_mining_nft_boost_pack_3_v1',
+    bonusPer24h: 480,
+  },
+};
 
 interface MiningPersistedState {
   baseBalance: number;
@@ -127,16 +150,27 @@ function BuildMiningApp() {
   const [nftImgUseFallback, setNftImgUseFallback] = useState(false);
   const [boostPack1ImgError, setBoostPack1ImgError] = useState(false);
   const [boostPack1ImgUseFallback, setBoostPack1ImgUseFallback] = useState(false);
-  const [isBoostPack1Active, setIsBoostPack1Active] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(STORAGE_KEY_NFT_BOOST_1) === 'true';
-    } catch {
-      return false;
-    }
+  const [boostPack2ImgError, setBoostPack2ImgError] = useState(false);
+  const [boostPack2ImgUseFallback, setBoostPack2ImgUseFallback] = useState(false);
+  const [boostPack3ImgError, setBoostPack3ImgError] = useState(false);
+  const [boostPack3ImgUseFallback, setBoostPack3ImgUseFallback] = useState(false);
+  const [activeBoostPacks, setActiveBoostPacks] = useState<Record<BoostPackId, boolean>>(() => {
+    const readFlag = (key: string) => {
+      try {
+        return localStorage.getItem(key) === 'true';
+      } catch {
+        return false;
+      }
+    };
+    return {
+      1: readFlag(NFT_BOOST_PACK_CONFIG[1].storageKey),
+      2: readFlag(NFT_BOOST_PACK_CONFIG[2].storageKey),
+      3: readFlag(NFT_BOOST_PACK_CONFIG[3].storageKey),
+    };
   });
-  const [isBoostPack1Paying, setIsBoostPack1Paying] = useState(false);
-  const [pendingBoostPack1Payment, setPendingBoostPack1Payment] = useState(false);
-  const [boostPack1Error, setBoostPack1Error] = useState<string | null>(null);
+  const [payingPackId, setPayingPackId] = useState<BoostPackId | null>(null);
+  const [pendingPaymentPackId, setPendingPaymentPackId] = useState<BoostPackId | null>(null);
+  const [packErrors, setPackErrors] = useState<Partial<Record<BoostPackId, string>>>({});
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
   const sliderRef = useRef<HTMLDivElement | null>(null);
 
@@ -202,9 +236,11 @@ function BuildMiningApp() {
     return () => clearInterval(interval);
   }, []);
 
-  const effectiveRewardPer24h = isBoostPack1Active
-    ? MINING_REWARD_PER_24H * 2
-    : MINING_REWARD_PER_24H;
+  const effectiveRewardPer24h =
+    MINING_REWARD_PER_24H +
+    (activeBoostPacks[1] ? NFT_BOOST_PACK_CONFIG[1].bonusPer24h : 0) +
+    (activeBoostPacks[2] ? NFT_BOOST_PACK_CONFIG[2].bonusPer24h : 0) +
+    (activeBoostPacks[3] ? NFT_BOOST_PACK_CONFIG[3].bonusPer24h : 0);
 
   // Calculate mining progress, remaining time, and live accumulated balance
   const miningMetrics = useMemo(() => {
@@ -278,58 +314,68 @@ function BuildMiningApp() {
     }
   };
 
-  // Automatic 1 TON payment to activate NFT Card 1 (Mining Boost Package) without exposing receiver address
-  const executeBoostPack1Payment = useCallback(async () => {
-    if (isBoostPack1Active || isBoostPack1Paying) return;
-    setBoostPack1Error(null);
-    setIsBoostPack1Paying(true);
+  // Automatic TON payment to activate NFT Boost Packages without exposing receiver address
+  const executeBoostPackPayment = useCallback(
+    async (packId: BoostPackId) => {
+      if (activeBoostPacks[packId] || payingPackId !== null) return;
 
-    try {
-      const transaction = {
-        validUntil: Math.floor(Date.now() / 1000) + 600,
-        messages: [
-          {
-            address: TON_PAYMENT_RECEIVER,
-            amount: NFT_BOOST_PACK_1_AMOUNT_NANOTON,
-          },
-        ],
-      };
+      setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
+      setPayingPackId(packId);
 
-      await tonConnectUI.sendTransaction(transaction);
-      setIsBoostPack1Active(true);
+      const { amountNanoton, storageKey } = NFT_BOOST_PACK_CONFIG[packId];
+
       try {
-        localStorage.setItem(STORAGE_KEY_NFT_BOOST_1, 'true');
-      } catch {
-        // ignore storage errors
-      }
-    } catch {
-      setBoostPack1Error('Payment cancelled or not completed');
-    } finally {
-      setIsBoostPack1Paying(false);
-    }
-  }, [isBoostPack1Active, isBoostPack1Paying, tonConnectUI]);
+        const transaction = {
+          validUntil: Math.floor(Date.now() / 1000) + 600,
+          messages: [
+            {
+              address: TON_PAYMENT_RECEIVER,
+              amount: amountNanoton,
+            },
+          ],
+        };
 
-  const handleBuyBoostPack1 = async () => {
-    if (isBoostPack1Active || isBoostPack1Paying) return;
+        await tonConnectUI.sendTransaction(transaction);
+        setActiveBoostPacks((prev) => ({ ...prev, [packId]: true }));
+        try {
+          localStorage.setItem(storageKey, 'true');
+        } catch {
+          // ignore storage errors
+        }
+      } catch {
+        setPackErrors((prev) => ({
+          ...prev,
+          [packId]: 'Payment cancelled or not completed',
+        }));
+      } finally {
+        setPayingPackId(null);
+      }
+    },
+    [activeBoostPacks, payingPackId, tonConnectUI]
+  );
+
+  const handleBuyBoostPack = async (packId: BoostPackId) => {
+    if (activeBoostPacks[packId] || payingPackId !== null) return;
     triggerHaptic('medium');
-    setBoostPack1Error(null);
+    setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
 
     if (!wallet) {
-      setPendingBoostPack1Payment(true);
+      setPendingPaymentPackId(packId);
       await tonConnectUI.openModal();
       return;
     }
 
-    await executeBoostPack1Payment();
+    await executeBoostPackPayment(packId);
   };
 
-  // Auto-trigger 1 TON payment immediately after wallet connects if user clicked Buy first
+  // Auto-trigger TON payment immediately after wallet connects if user clicked Buy first
   useEffect(() => {
-    if (wallet && pendingBoostPack1Payment && !isBoostPack1Active) {
-      setPendingBoostPack1Payment(false);
-      void executeBoostPack1Payment();
+    if (wallet && pendingPaymentPackId !== null) {
+      const targetPack = pendingPaymentPackId;
+      setPendingPaymentPackId(null);
+      void executeBoostPackPayment(targetPack);
     }
-  }, [wallet, pendingBoostPack1Payment, isBoostPack1Active, executeBoostPack1Payment]);
+  }, [wallet, pendingPaymentPackId, executeBoostPackPayment]);
 
   // Clear pending purchase flag if user closes TON Connect modal without connecting
   useEffect(() => {
@@ -339,7 +385,7 @@ function BuildMiningApp() {
         state.closeReason !== 'wallet-selected' &&
         !tonConnectUI.connected
       ) {
-        setPendingBoostPack1Payment(false);
+        setPendingPaymentPackId(null);
       }
     });
     return () => unsubscribe();
@@ -828,14 +874,14 @@ function BuildMiningApp() {
           {activeTab === 'nft' && (
             <section
               aria-label="NFT Cards"
-              className="flex-1 w-full flex flex-col gap-3.5 pb-4"
+              className="flex-1 w-full flex flex-col gap-3.5 pt-7 pb-4"
             >
-              {/* Card 1: Blue Mining Boost Package — Twinkling White Stars + Auto 1 TON Payment + Transparent Side Image */}
-              <div className="relative overflow-hidden w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-3 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)]">
+              {/* Card 1: Blue Mining Boost Package — Twinkling White Stars + Auto 1 TON Payment + Top-Breakout Transparent Image */}
+              <div className="group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)]">
                 {/* Animated Twinkling White Stars Layer (appear & disappear smoothly) */}
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                  className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
                 >
                   <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
                   <svg
@@ -904,7 +950,7 @@ function BuildMiningApp() {
                 </div>
 
                 {/* Left Content: Package Title + Speed Boost Subtitle + Auto 1 TON Pay Button */}
-                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left">
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
                       Mining Boost Package
@@ -917,22 +963,22 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={handleBuyBoostPack1}
-                      disabled={isBoostPack1Active || isBoostPack1Paying}
+                      onClick={() => handleBuyBoostPack(1)}
+                      disabled={activeBoostPacks[1] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
-                        isBoostPack1Active
+                        activeBoostPacks[1]
                           ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-200/45 cursor-default'
-                          : isBoostPack1Paying
+                          : payingPackId === 1
                           ? 'bg-white/85 text-[#0077B5] cursor-wait'
                           : 'bg-white hover:bg-sky-50 text-[#0077B5] shadow-[0_4px_14px_rgba(0,0,0,0.18)] active:scale-[0.97] cursor-pointer'
                       }`}
                     >
-                      {isBoostPack1Active ? (
+                      {activeBoostPacks[1] ? (
                         <>
                           <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
                           <span>Package Activated</span>
                         </>
-                      ) : isBoostPack1Paying ? (
+                      ) : payingPackId === 1 ? (
                         <>
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                           <span>Confirming...</span>
@@ -964,16 +1010,16 @@ function BuildMiningApp() {
                       )}
                     </button>
 
-                    {boostPack1Error && (
+                    {packErrors[1] && (
                       <span className="text-[11px] text-amber-200 font-medium">
-                        {boostPack1Error}
+                        {packErrors[1]}
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* Right Side: Unframed Transparent Image */}
-                <div className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 shrink-0 flex items-center justify-center pointer-events-none">
+                {/* Right Side: Larger Unframed Transparent Image breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
                   {!boostPack1ImgError ? (
                     <img
                       src={
@@ -990,16 +1036,300 @@ function BuildMiningApp() {
                           setBoostPack1ImgError(true);
                         }
                       }}
-                      className="w-full h-full object-contain drop-shadow-[0_12px_20px_rgba(0,0,0,0.38)] select-none"
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
                     />
                   ) : (
-                    <Zap className="w-14 h-14 text-white/90 drop-shadow-[0_8px_18px_rgba(255,255,255,0.35)]" />
+                    <Zap className="w-16 h-16 text-white/90 drop-shadow-[0_8px_18px_rgba(255,255,255,0.35)]" />
                   )}
                 </div>
               </div>
 
-              {/* Cards 2, 3, 4, 5: Empty cards ready for upcoming instructions */}
-              {[2, 3, 4, 5].map((cardNum) => (
+              {/* Card 2: Milky White Pro Boost Package — Harmonious Twinkling Snowflakes + Auto 2 TON Payment + Top-Breakout Transparent Image */}
+              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#FFFFFF_0%,#F4F7FB_52%,#E5EFFA_100%)] border border-white/85 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(203,225,248,0.32),inset_0_1px_1px_rgba(255,255,255,1)]">
+                {/* Animated Harmonious Snowflakes Background Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-sky-200/35 blur-2xl" />
+                  <div className="absolute -bottom-10 right-12 w-36 h-36 rounded-full bg-blue-100/50 blur-2xl" />
+                  <Snowflake className="animate-star-twinkle-1 absolute top-2.5 left-4 w-3.5 h-3.5 text-sky-400/80" />
+                  <Snowflake className="animate-star-twinkle-2 absolute top-4 left-[42%] w-4 h-4 text-sky-500/75" />
+                  <Snowflake className="animate-star-twinkle-3 absolute bottom-3 left-[47%] w-3.5 h-3.5 text-blue-400/70" />
+                  <Snowflake className="animate-star-twinkle-4 absolute top-3 right-[35%] w-5 h-5 text-sky-400/85" />
+                  <Snowflake className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-4 h-4 text-slate-400/70" />
+                  <Snowflake className="animate-star-twinkle-6 absolute top-1/2 left-[27%] w-3 h-3 text-sky-400/70" />
+                  <Snowflake className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-3 h-3 text-blue-400/65" />
+                  <Snowflake className="animate-star-twinkle-5 absolute top-2.5 right-3.5 w-4 h-4 text-sky-500/75" />
+                  <Snowflake className="animate-star-twinkle-1 absolute bottom-3 right-4 w-3.5 h-3.5 text-sky-400/80" />
+                </div>
+
+                {/* Left Content: Package Title + Speed Boost Subtitle + Auto 2 TON Pay Button */}
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900 leading-snug tracking-tight">
+                      Pro Mining Boost
+                    </h3>
+                    <p className="text-xs text-slate-600 font-medium mt-0.5">
+                      3x Mining Speed · +240 BUILD / 24h
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleBuyBoostPack(2)}
+                      disabled={activeBoostPacks[2] || payingPackId !== null}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        activeBoostPacks[2]
+                          ? 'bg-emerald-600/15 text-emerald-800 border border-emerald-600/30 cursor-default'
+                          : payingPackId === 2
+                          ? 'bg-slate-800 text-white cursor-wait'
+                          : 'bg-gradient-to-r from-slate-900 to-slate-800 hover:from-slate-800 hover:to-slate-700 text-white shadow-[0_6px_16px_rgba(15,23,42,0.22)] active:scale-[0.97] cursor-pointer'
+                      }`}
+                    >
+                      {activeBoostPacks[2] ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span>Package Activated</span>
+                        </>
+                      ) : payingPackId === 2 ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>Confirming...</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg
+                            className="w-3.5 h-3.5 shrink-0 text-sky-400"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M12 4V21.2"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span className="font-mono-tabular">2 TON</span>
+                        </>
+                      )}
+                    </button>
+
+                    {packErrors[2] && (
+                      <span className="text-[11px] text-rose-600 font-medium">
+                        {packErrors[2]}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Side: Larger Unframed Transparent Image breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                  {!boostPack2ImgError ? (
+                    <img
+                      src={
+                        boostPack2ImgUseFallback
+                          ? APP_IMAGES.nftBoostPack2.fallback
+                          : APP_IMAGES.nftBoostPack2.primary
+                      }
+                      alt="Pro Mining Boost Package"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!boostPack2ImgUseFallback) {
+                          setBoostPack2ImgUseFallback(true);
+                        } else {
+                          setBoostPack2ImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(15,23,42,0.3)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <Snowflake className="w-16 h-16 text-sky-500/85 drop-shadow-[0_8px_18px_rgba(56,189,248,0.35)]" />
+                  )}
+                </div>
+              </div>
+
+              {/* Card 3: Gold Mining Boost Package — Harmonious Twinkling Golden Stars + Auto 5 TON Payment + Top-Breakout Transparent Image */}
+              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#8F5B08_0%,#D49514_48%,#F5C84B_100%)] border border-amber-200/50 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(245,158,11,0.45),inset_0_1px_1px_rgba(255,248,214,0.55)]">
+                {/* Animated Harmonious Golden Stars Background Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-amber-200/25 blur-2xl" />
+                  <div className="absolute -bottom-10 right-12 w-36 h-36 rounded-full bg-yellow-300/20 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-2.5 left-4 w-3.5 h-3.5 text-yellow-200 drop-shadow-[0_0_7px_rgba(254,240,138,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-4 left-[42%] w-4 h-4 text-amber-100 drop-shadow-[0_0_8px_rgba(253,224,71,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-3.5 left-[48%] w-3.5 h-3.5 text-yellow-300 drop-shadow-[0_0_6px_rgba(250,204,21,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-3 right-[35%] w-5 h-5 text-yellow-100 drop-shadow-[0_0_9px_rgba(254,240,138,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-amber-200 drop-shadow-[0_0_7px_rgba(253,224,71,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 left-[27%] w-3 h-3 text-yellow-200 drop-shadow-[0_0_6px_rgba(254,240,138,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-amber-100"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-2.5 right-3.5 w-4 h-4 text-yellow-200 drop-shadow-[0_0_7px_rgba(254,240,138,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-3 right-4 w-3.5 h-3.5 text-yellow-100 drop-shadow-[0_0_6px_rgba(253,224,71,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Left Content: Package Title + Speed Boost Subtitle + Auto 5 TON Pay Button */}
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                      Gold Mining Boost
+                    </h3>
+                    <p className="text-xs text-amber-50/95 font-medium mt-0.5">
+                      5x Mining Speed · +480 BUILD / 24h
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleBuyBoostPack(3)}
+                      disabled={activeBoostPacks[3] || payingPackId !== null}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        activeBoostPacks[3]
+                          ? 'bg-emerald-950/45 text-emerald-100 border border-emerald-200/45 cursor-default'
+                          : payingPackId === 3
+                          ? 'bg-slate-900/90 text-amber-200 cursor-wait'
+                          : 'bg-slate-950 hover:bg-slate-900 text-amber-300 border border-amber-200/35 shadow-[0_6px_16px_rgba(0,0,0,0.28)] active:scale-[0.97] cursor-pointer'
+                      }`}
+                    >
+                      {activeBoostPacks[3] ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+                          <span>Package Activated</span>
+                        </>
+                      ) : payingPackId === 3 ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>Confirming...</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg
+                            className="w-3.5 h-3.5 shrink-0 text-amber-300"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M12 4V21.2"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span className="font-mono-tabular">5 TON</span>
+                        </>
+                      )}
+                    </button>
+
+                    {packErrors[3] && (
+                      <span className="text-[11px] text-white font-medium drop-shadow-sm">
+                        {packErrors[3]}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Side: Larger Unframed Transparent Image breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                  {!boostPack3ImgError ? (
+                    <img
+                      src={
+                        boostPack3ImgUseFallback
+                          ? APP_IMAGES.nftBoostPack3.fallback
+                          : APP_IMAGES.nftBoostPack3.primary
+                      }
+                      alt="Gold Mining Boost Package"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!boostPack3ImgUseFallback) {
+                          setBoostPack3ImgUseFallback(true);
+                        } else {
+                          setBoostPack3ImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.42)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <Crown className="w-16 h-16 text-amber-100 drop-shadow-[0_8px_18px_rgba(253,224,71,0.45)]" />
+                  )}
+                </div>
+              </div>
+
+              {/* Cards 4, 5: Empty cards ready for upcoming instructions */}
+              {[4, 5].map((cardNum) => (
                 <div
                   key={cardNum}
                   className="w-full min-h-[124px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-4"

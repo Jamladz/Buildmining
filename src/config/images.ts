@@ -10,7 +10,9 @@
  * 4. Slider Card 3 Banner:          /public/images/slider-card-3.webp
  * 5. Slider Card 4 Banner:          /public/images/slider-card-4.webp
  * 6. NFT Page Card 1 (1 TON Boost): /public/images/nft-boost-pack-1.webp
- * 7. App TON Connect Icon:          /public/images/ton-icon.webp
+ * 7. NFT Page Card 2 (2 TON Boost): /public/images/nft-boost-pack-2.webp
+ * 8. NFT Page Card 3 (5 TON Boost): /public/images/nft-boost-pack-3.webp
+ * 9. App TON Connect Icon:          /public/images/ton-icon.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -37,6 +39,18 @@ export const APP_IMAGES = {
     primary: '/images/nft-boost-pack-1.webp',
     fallback: '/src/assets/images/nft-boost-pack-1.webp',
     fileName: 'nft-boost-pack-1.webp',
+  },
+  /** NFT Page — Card 2: Pro Mining Boost Package (2 TON) transparent side image */
+  nftBoostPack2: {
+    primary: '/images/nft-boost-pack-2.webp',
+    fallback: '/src/assets/images/nft-boost-pack-2.webp',
+    fileName: 'nft-boost-pack-2.webp',
+  },
+  /** NFT Page — Card 3: Gold Mining Boost Package (5 TON) transparent side image */
+  nftBoostPack3: {
+    primary: '/images/nft-boost-pack-3.webp',
+    fallback: '/src/assets/images/nft-boost-pack-3.webp',
+    fileName: 'nft-boost-pack-3.webp',
   },
   /** Second slider card image slot */
   sliderCard2: {
