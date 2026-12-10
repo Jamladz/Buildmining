@@ -1,0 +1,6 @@
+{
+  "name": "Build Mining",
+  "description": "Telegram Mini App for Build Mining with TON Connect wallet integration and 24-hour cloud mining sessions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
