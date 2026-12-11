@@ -25,6 +25,7 @@
  * 19. Referral Hero Logo:           /public/images/referral-logo.webp
  * 20. Referral +10 BUILD Emblem:    /public/images/referral-reward-badge.webp
  * 21. Profile Withdraw Card Image:  /public/images/profile-withdraw-card.webp
+ * 22. Profile Withdraw History Art: /public/images/profile-withdraw-history.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -152,5 +153,11 @@ export const APP_IMAGES = {
     primary: '/images/profile-withdraw-card.webp',
     fallback: '/src/assets/images/profile-withdraw-card.webp',
     fileName: 'profile-withdraw-card.webp',
+  },
+  /** Profile Page — Silver Withdrawal History Card + Half-Page Sheet Transparent Image */
+  profileWithdrawHistory: {
+    primary: '/images/profile-withdraw-history.webp',
+    fallback: '/src/assets/images/profile-withdraw-history.webp',
+    fileName: 'profile-withdraw-history.webp',
   },
 } as const;

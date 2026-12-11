@@ -525,29 +525,89 @@ export async function fetchInvitedFriends(referrerTgId: string): Promise<CloudRe
   }
 }
 
+export interface CloudWithdrawalRecord {
+  id: string;
+  tonAddress: string;
+  amount: number;
+  status: 'pending' | 'processing' | 'completed' | 'rejected';
+  createdAtMs: number;
+}
+
 export async function createWithdrawalRequest(
   uid: string,
   payload: { tonAddress: string; amount: number }
-): Promise<void> {
-  if (quotaLimitReached) return;
+): Promise<CloudWithdrawalRecord | null> {
+  if (quotaLimitReached) return null;
   const safeUid = sanitizeId(uid);
   const withdrawalId = sanitizeId(`wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   const path = `miners/${safeUid}/withdrawals/${withdrawalId}`;
   const ref = doc(db, 'miners', safeUid, 'withdrawals', withdrawalId);
+  const cleanAddress = sanitizeString(payload.tonAddress, 128);
+  const cleanAmount = clampNumber(payload.amount, 0.0001, 1000000000);
 
   try {
     await setDoc(ref, {
       uid: safeUid,
-      tonAddress: sanitizeString(payload.tonAddress, 128),
-      amount: clampNumber(payload.amount, 0.0001, 1000000000),
+      tonAddress: cleanAddress,
+      amount: cleanAmount,
       status: 'pending',
       createdAt: serverTimestamp(),
     });
+    return {
+      id: withdrawalId,
+      tonAddress: cleanAddress,
+      amount: cleanAmount,
+      status: 'pending',
+      createdAtMs: Date.now(),
+    };
   } catch (error) {
     if (isQuotaExceededError(error)) {
       quotaLimitReached = true;
-      return;
+      return null;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchUserWithdrawals(uid: string): Promise<CloudWithdrawalRecord[]> {
+  if (quotaLimitReached) return [];
+  const safeUid = sanitizeId(uid);
+  const path = `miners/${safeUid}/withdrawals`;
+
+  try {
+    const q = query(
+      collection(db, 'miners', safeUid, 'withdrawals'),
+      where('uid', '==', safeUid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const records: CloudWithdrawalRecord[] = snap.docs.map((d) => {
+      const data = d.data();
+      const createdAtMs =
+        data.createdAt && typeof data.createdAt.toMillis === 'function'
+          ? data.createdAt.toMillis()
+          : Date.now();
+      const rawStatus = data.status;
+      const status: CloudWithdrawalRecord['status'] =
+        rawStatus === 'processing' || rawStatus === 'completed' || rawStatus === 'rejected'
+          ? rawStatus
+          : 'pending';
+      return {
+        id: d.id,
+        tonAddress: typeof data.tonAddress === 'string' ? data.tonAddress : '',
+        amount: typeof data.amount === 'number' ? data.amount : 0,
+        status,
+        createdAtMs,
+      };
+    });
+    return records.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return [];
+    }
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions')) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

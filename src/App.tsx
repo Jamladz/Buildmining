@@ -37,6 +37,7 @@ import {
   RefreshCw,
   Wallet,
   ArrowUpRight,
+  History,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
@@ -48,9 +49,11 @@ import {
   createWithdrawalRequest,
   ensureMinerProfile,
   fetchInvitedFriends,
+  fetchUserWithdrawals,
   recordMinerActivity,
   updateMinerFields,
   type CloudReferralRecord,
+  type CloudWithdrawalRecord,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
@@ -68,6 +71,7 @@ const FREE_STARTER_NFT_STORAGE_KEY = 'build_mining_nft_free_starter_v1';
 const DAILY_CHECKIN_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const DAILY_CHECKIN_REWARD = 1; // +1 BUILD daily check-in reward
 const STORAGE_KEY_DAILY_CHECKIN = 'build_mining_daily_checkin_v1';
+const STORAGE_KEY_WITHDRAWALS = 'build_mining_withdrawals_v1';
 const STORAGE_KEY_TELEGRAM_TASKS = 'build_mining_telegram_tasks_v1';
 const STORAGE_KEY_WEBSITE_TASKS = 'build_mining_website_tasks_v1';
 const REFERRAL_APP_URL = 'https://t.me/Buildmining_app';
@@ -434,6 +438,31 @@ function BuildMiningApp() {
     address: string;
   } | null>(null);
   const [withdrawSubmitting, setWithdrawSubmitting] = useState(false);
+  const [profileWithdrawHistoryImgError, setProfileWithdrawHistoryImgError] = useState(false);
+  const [profileWithdrawHistoryImgUseFallback, setProfileWithdrawHistoryImgUseFallback] =
+    useState(false);
+  const [withdrawHistorySheetOpen, setWithdrawHistorySheetOpen] = useState(false);
+  const [withdrawalRecords, setWithdrawalRecords] = useState<CloudWithdrawalRecord[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_WITHDRAWALS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(
+            (item): item is CloudWithdrawalRecord =>
+              item &&
+              typeof item.id === 'string' &&
+              typeof item.tonAddress === 'string' &&
+              typeof item.amount === 'number'
+          );
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+  const [loadingWithdrawals, setLoadingWithdrawals] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [topIcon1Error, setTopIcon1Error] = useState(false);
   const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
@@ -1467,12 +1496,14 @@ function BuildMiningApp() {
     setSelectedPackId(null);
   }, []);
 
-  // Close half-page package sheet on Escape key
+  // Close half-page sheets on Escape key
   useEffect(() => {
-    if (selectedPackId === null && !withdrawSheetOpen) return;
+    if (selectedPackId === null && !withdrawSheetOpen && !withdrawHistorySheetOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (withdrawSheetOpen) {
+        if (withdrawHistorySheetOpen) {
+          setWithdrawHistorySheetOpen(false);
+        } else if (withdrawSheetOpen) {
           setWithdrawSheetOpen(false);
         } else {
           closeBoostPackSheet();
@@ -1481,7 +1512,58 @@ function BuildMiningApp() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedPackId, withdrawSheetOpen, closeBoostPackSheet]);
+  }, [selectedPackId, withdrawSheetOpen, withdrawHistorySheetOpen, closeBoostPackSheet]);
+
+  const loadWithdrawalsList = useCallback(async () => {
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    if (!uid) return;
+    setLoadingWithdrawals(true);
+    try {
+      const cloudList = await fetchUserWithdrawals(uid);
+      setWithdrawalRecords((prev) => {
+        const mergedMap = new Map<string, CloudWithdrawalRecord>();
+        for (const item of cloudList) {
+          mergedMap.set(item.id, item);
+        }
+        for (const item of prev) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+        const merged = Array.from(mergedMap.values()).sort(
+          (a, b) => b.createdAtMs - a.createdAtMs
+        );
+        try {
+          localStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(merged.slice(0, 50)));
+        } catch {
+          // Ignore storage errors
+        }
+        return merged;
+      });
+    } catch {
+      // Handled inside firebase.ts
+    } finally {
+      setLoadingWithdrawals(false);
+    }
+  }, [cloudProfileReady, firebaseUser?.uid]);
+
+  useEffect(() => {
+    if (activeTab === 'profile' && cloudProfileReady && firebaseUser?.uid) {
+      loadWithdrawalsList();
+    }
+  }, [activeTab, cloudProfileReady, firebaseUser?.uid, loadWithdrawalsList]);
+
+  const openWithdrawHistorySheet = () => {
+    triggerHaptic('medium');
+    setWithdrawHistorySheetOpen(true);
+    if (cloudProfileReady && firebaseUser?.uid) {
+      loadWithdrawalsList();
+    }
+  };
+
+  const closeWithdrawHistorySheet = useCallback(() => {
+    setWithdrawHistorySheetOpen(false);
+  }, []);
 
   const openWithdrawSheet = () => {
     triggerHaptic('medium');
@@ -1541,10 +1623,18 @@ function BuildMiningApp() {
         baseBalance: nextBalance,
       }));
 
+      let createdRecord: CloudWithdrawalRecord = {
+        id: `wd_local_${Date.now()}`,
+        tonAddress: cleanAddress,
+        amount: amountRounded,
+        status: 'pending',
+        createdAtMs: Date.now(),
+      };
+
       const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
       if (uid) {
         await updateMinerFields(uid, { baseBalance: nextBalance });
-        await Promise.all([
+        const [savedRecord] = await Promise.all([
           createWithdrawalRequest(uid, {
             tonAddress: cleanAddress,
             amount: amountRounded,
@@ -1556,7 +1646,20 @@ function BuildMiningApp() {
             `Withdraw to ${shortenTonAddress(cleanAddress)}`
           ),
         ]);
+        if (savedRecord) {
+          createdRecord = savedRecord;
+        }
       }
+
+      setWithdrawalRecords((prev) => {
+        const next = [createdRecord, ...prev.filter((r) => r.id !== createdRecord.id)].slice(0, 50);
+        try {
+          localStorage.setItem(STORAGE_KEY_WITHDRAWALS, JSON.stringify(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
 
       setWithdrawSuccess({
         amount: amountRounded,
@@ -4359,6 +4462,106 @@ function BuildMiningApp() {
                     </div>
                   </div>
 
+                  {/* Silver Withdrawal History Card — Exact Same Slim Style as Other Profile Cards */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={openWithdrawHistorySheet}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openWithdrawHistorySheet();
+                      }
+                    }}
+                    className="group relative overflow-visible w-full min-h-[82px] rounded-2xl bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)] border border-slate-200/55 px-4 py-2.5 flex items-center justify-between gap-2 shadow-[0_10px_26px_-8px_rgba(148,163,184,0.42),inset_0_1px_1px_rgba(255,255,255,0.65)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                  >
+                    {/* Harmonious Twinkling Silver-White Stars Background Layer */}
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                    >
+                      <div className="absolute -top-10 -left-8 w-32 h-32 rounded-full bg-white/20 blur-2xl" />
+                      <svg
+                        className="animate-star-twinkle-1 absolute top-2 left-4 w-3 h-3 text-slate-100 drop-shadow-[0_0_6px_rgba(241,245,249,0.95)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-2 absolute top-3 left-[42%] w-3.5 h-3.5 text-slate-100 drop-shadow-[0_0_7px_rgba(241,245,249,0.95)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-4 absolute bottom-2 left-[52%] w-2.5 h-2.5 text-slate-100 drop-shadow-[0_0_5px_rgba(241,245,249,0.9)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-5 absolute top-2 right-[32%] w-3.5 h-3.5 text-slate-100 drop-shadow-[0_0_6px_rgba(241,245,249,0.95)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-3 absolute bottom-2.5 right-[28%] w-2.5 h-2.5 text-slate-100 drop-shadow-[0_0_5px_rgba(241,245,249,0.9)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                    </div>
+
+                    {/* Left Slim Card Info */}
+                    <div className="relative z-10 flex flex-col items-start justify-center min-w-0 flex-1 text-left pr-24 sm:pr-28">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider leading-none mb-1 font-mono-tabular text-white/85">
+                        Records ({withdrawalRecords.length})
+                      </span>
+                      <div className="flex items-center gap-1.5 max-w-full">
+                        <h3 className="font-display text-[15px] font-bold leading-tight tracking-tight truncate text-white drop-shadow-sm">
+                          Withdrawal History
+                        </h3>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0 text-white/90 transition-transform duration-150 group-hover:translate-x-0.5" />
+                      </div>
+                      <p className="text-xs font-mono-tabular font-semibold mt-1 truncate text-white/90 max-w-full">
+                        {withdrawalRecords.length > 0
+                          ? `Latest: ${withdrawalRecords[0].amount.toFixed(4)} BUILD`
+                          : 'View your BUILD payout logs'}
+                      </p>
+                    </div>
+
+                    {/* Right Side Unframed Transparent Image breaking cleanly above the top edge */}
+                    <div className="absolute -top-6 right-2 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                      {!profileWithdrawHistoryImgError ? (
+                        <img
+                          src={
+                            profileWithdrawHistoryImgUseFallback
+                              ? APP_IMAGES.profileWithdrawHistory.fallback
+                              : APP_IMAGES.profileWithdrawHistory.primary
+                          }
+                          alt="Withdrawal History"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            if (!profileWithdrawHistoryImgUseFallback) {
+                              setProfileWithdrawHistoryImgUseFallback(true);
+                            } else {
+                              setProfileWithdrawHistoryImgError(true);
+                            }
+                          }}
+                          className="w-full h-full object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.05]"
+                        />
+                      ) : (
+                        <History className="w-12 h-12 text-white/90 drop-shadow-md" />
+                      )}
+                    </div>
+                  </div>
+
                   {/* Owned Slim NFT Cards — No Floating Header Between Cards; "My NFT Cards (n)" Placed Inside Card */}
                   {ownedProfileNfts.length > 0 ? (
                     ownedProfileNfts.map((nft, index) => (
@@ -5097,6 +5300,234 @@ function BuildMiningApp() {
                       )}
                     </button>
                   </form>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 7. HALF-PAGE BOTTOM SHEET FOR WITHDRAWAL HISTORY */}
+        {withdrawHistorySheetOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Withdrawal History"
+            onClick={closeWithdrawHistorySheet}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-[28px] overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.85)] animate-sheet-slide-up border-t border-white/15"
+            >
+              {/* Upper Silver Section: Matches Withdrawal History Card + Twinkling Stars + Centered Logo */}
+              <div className="relative px-5 pt-3 pb-10 flex flex-col items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)]">
+                {/* Ambient Twinkling Silver-White Stars */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-white/20 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 text-slate-100 drop-shadow-[0_0_7px_rgba(241,245,249,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 text-slate-100 drop-shadow-[0_0_7px_rgba(241,245,249,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 text-slate-100 drop-shadow-[0_0_6px_rgba(241,245,249,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 text-slate-100 drop-shadow-[0_0_8px_rgba(241,245,249,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 text-slate-100 drop-shadow-[0_0_7px_rgba(241,245,249,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 text-slate-100"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Top Drag Handle */}
+                <span aria-hidden="true" className="relative z-10 w-10 h-1 rounded-full mt-0.5 mb-3 bg-white/50" />
+
+                {/* Top-Right Close Button — Concentrically Inset Inside Sheet Corner */}
+                <button
+                  type="button"
+                  onClick={closeWithdrawHistorySheet}
+                  aria-label="Close withdrawal history"
+                  className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/25 text-white shadow-sm flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
+                >
+                  <X className="w-4 h-4 stroke-[2.25]" />
+                </button>
+
+                {/* Prominent Centered Transparent Logo */}
+                <div className="relative z-10 w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center">
+                  {!profileWithdrawHistoryImgError ? (
+                    <img
+                      src={
+                        profileWithdrawHistoryImgUseFallback
+                          ? APP_IMAGES.profileWithdrawHistory.fallback
+                          : APP_IMAGES.profileWithdrawHistory.primary
+                      }
+                      alt="Withdrawal History"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!profileWithdrawHistoryImgUseFallback) {
+                          setProfileWithdrawHistoryImgUseFallback(true);
+                        } else {
+                          setProfileWithdrawHistoryImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)] select-none"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-[24px] bg-white/20 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[0_14px_32px_rgba(15,23,42,0.35)]">
+                      <History className="w-10 h-10 text-white" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Lower App-Colored Rounded Section: Withdrawal History Records List */}
+              <div className="relative z-10 -mt-6 rounded-t-[26px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-5 pb-7 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-white tracking-tight">
+                      Withdrawal History
+                    </h2>
+                    <p className="text-xs text-slate-400 font-mono-tabular">
+                      {withdrawalRecords.length}{' '}
+                      {withdrawalRecords.length === 1 ? 'record' : 'records'}
+                    </p>
+                  </div>
+                  {cloudProfileReady && firebaseUser?.uid && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        loadWithdrawalsList();
+                      }}
+                      disabled={loadingWithdrawals}
+                      aria-label="Refresh withdrawal history"
+                      className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-300 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-4 h-4 ${loadingWithdrawals ? 'animate-spin' : ''}`}
+                      />
+                    </button>
+                  )}
+                </div>
+
+                {loadingWithdrawals && withdrawalRecords.length === 0 ? (
+                  <div className="py-10 flex flex-col items-center justify-center gap-2 text-slate-400">
+                    <Loader2 className="w-6 h-6 animate-spin text-slate-300" />
+                    <span className="text-xs">Loading withdrawal records...</span>
+                  </div>
+                ) : withdrawalRecords.length > 0 ? (
+                  <div className="max-h-[42vh] overflow-y-auto divide-y divide-white/[0.07] -mx-1 px-1">
+                    {withdrawalRecords.map((record) => {
+                      const statusLabel =
+                        record.status === 'completed'
+                          ? 'Completed'
+                          : record.status === 'processing'
+                            ? 'Processing'
+                            : record.status === 'rejected'
+                              ? 'Rejected'
+                              : 'Pending';
+                      const statusColorClass =
+                        record.status === 'completed'
+                          ? 'text-emerald-400'
+                          : record.status === 'processing'
+                            ? 'text-sky-400'
+                            : record.status === 'rejected'
+                              ? 'text-rose-400'
+                              : 'text-amber-400';
+                      const formattedDate = new Date(record.createdAtMs).toLocaleString('en-US', {
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+
+                      return (
+                        <div
+                          key={record.id}
+                          className="py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="w-9 h-9 rounded-xl bg-slate-400/10 border border-slate-300/20 flex items-center justify-center text-slate-200 shrink-0">
+                              <ArrowUpRight className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0 flex-1 text-left">
+                              <p className="text-xs font-mono-tabular font-semibold text-white truncate">
+                                {shortenTonAddress(record.tonAddress)}
+                              </p>
+                              <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                {formattedDate}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-xs font-mono-tabular font-bold text-white">
+                              -{record.amount.toFixed(4)} BUILD
+                            </p>
+                            <p className={`text-[11px] font-semibold mt-0.5 ${statusColorClass}`}>
+                              {statusLabel}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] px-4 py-8 flex flex-col items-center justify-center text-center space-y-3">
+                    <div className="w-11 h-11 rounded-2xl bg-slate-400/10 border border-slate-300/20 flex items-center justify-center text-slate-300">
+                      <History className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="font-display text-sm font-semibold text-slate-200">
+                        No Withdrawals Yet
+                      </p>
+                      <p className="text-xs text-slate-400 max-w-[230px] leading-relaxed">
+                        Your BUILD withdrawal requests to your TON wallet will appear here.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWithdrawHistorySheetOpen(false);
+                        openWithdrawSheet();
+                      }}
+                      className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_6px_18px_-4px_rgba(0,152,234,0.45)] active:scale-[0.97] transition-all cursor-pointer"
+                    >
+                      <span>Withdraw BUILD</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
