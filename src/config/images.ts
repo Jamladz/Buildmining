@@ -16,7 +16,8 @@
  * 10. NFT Page Card 5 (8 TON Boost): /public/images/nft-boost-pack-5.webp
  * 11. Top Action Icon 1:            /public/images/top-icon-1.webp
  * 12. Top Action Icon 2:            /public/images/top-icon-2.webp
- * 13. App TON Connect Icon:         /public/images/ton-icon.webp
+ * 13. Task Daily Check-in Icon:     /public/images/task-daily-checkin.webp
+ * 14. App TON Connect Icon:         /public/images/ton-icon.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -94,5 +95,11 @@ export const APP_IMAGES = {
     primary: '/images/top-icon-2.webp',
     fallback: '/src/assets/images/top-icon-2.webp',
     fileName: 'top-icon-2.webp',
+  },
+  /** Tasks Page — Daily Check-in frameless icon */
+  taskDailyCheckin: {
+    primary: '/images/task-daily-checkin.webp',
+    fallback: '/src/assets/images/task-daily-checkin.webp',
+    fileName: 'task-daily-checkin.webp',
   },
 } as const;

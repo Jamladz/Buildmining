@@ -25,6 +25,8 @@ import {
   Zap,
   Snowflake,
   Crown,
+  X,
+  CalendarCheck2,
 } from 'lucide-react';
 import './types/telegram';
 import type { TelegramWebAppUser } from './types/telegram';
@@ -37,42 +39,123 @@ type BoostPackId = 1 | 2 | 3 | 4 | 5;
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const MINING_REWARD_PER_24H = 120; // Base 120 BUILD per 24 hours
 const STORAGE_KEY_MINING = 'build_mining_state_v1';
+const DAILY_CHECKIN_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
+const DAILY_CHECKIN_REWARD = 50; // +50 BUILD daily check-in reward
+const STORAGE_KEY_DAILY_CHECKIN = 'build_mining_daily_checkin_v1';
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
 
-const NFT_BOOST_PACK_CONFIG: Record<
-  BoostPackId,
-  { amountNanoton: string; storageKey: string; bonusPer24h: number }
-> = {
+interface BoostPackMeta {
+  amountNanoton: string;
+  priceTon: number;
+  storageKey: string;
+  bonusPer24h: number;
+  title: string;
+  speedLabel: string;
+  description: string;
+  headerGradientClass: string;
+  isLightHeader: boolean;
+  particleType: 'stars' | 'snowflakes';
+  particleColorClass: string;
+  imagePrimary: string;
+  imageFallback: string;
+}
+
+const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
   1: {
     amountNanoton: '1000000000', // 1 TON
+    priceTon: 1,
     storageKey: 'build_mining_nft_boost_pack_1_v1',
     bonusPer24h: 120,
+    title: 'Mining Boost Package',
+    speedLabel: '2x',
+    description:
+      'Doubles your daily BUILD cloud mining output permanently with automatic TON activation.',
+    headerGradientClass:
+      'bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)]',
+    isLightHeader: false,
+    particleType: 'stars',
+    particleColorClass: 'text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]',
+    imagePrimary: APP_IMAGES.nftBoostPack1.primary,
+    imageFallback: APP_IMAGES.nftBoostPack1.fallback,
   },
   2: {
     amountNanoton: '2000000000', // 2 TON
+    priceTon: 2,
     storageKey: 'build_mining_nft_boost_pack_2_v1',
     bonusPer24h: 240,
+    title: 'Pro Mining Boost',
+    speedLabel: '3x',
+    description:
+      'Adds +240 BUILD every 24-hour cycle permanently with instant TON confirmation.',
+    headerGradientClass:
+      'bg-[linear-gradient(135deg,#FFFFFF_0%,#F4F7FB_52%,#E5EFFA_100%)]',
+    isLightHeader: true,
+    particleType: 'snowflakes',
+    particleColorClass: 'text-sky-500/80',
+    imagePrimary: APP_IMAGES.nftBoostPack2.primary,
+    imageFallback: APP_IMAGES.nftBoostPack2.fallback,
   },
   3: {
     amountNanoton: '5000000000', // 5 TON
+    priceTon: 5,
     storageKey: 'build_mining_nft_boost_pack_3_v1',
     bonusPer24h: 480,
+    title: 'Gold Mining Boost',
+    speedLabel: '5x',
+    description:
+      'Unlocks +480 BUILD per 24 hours permanently and stacks with all other active boosts.',
+    headerGradientClass:
+      'bg-[linear-gradient(135deg,#8F5B08_0%,#D49514_48%,#F5C84B_100%)]',
+    isLightHeader: false,
+    particleType: 'stars',
+    particleColorClass: 'text-yellow-100 drop-shadow-[0_0_8px_rgba(254,240,138,0.95)]',
+    imagePrimary: APP_IMAGES.nftBoostPack3.primary,
+    imageFallback: APP_IMAGES.nftBoostPack3.fallback,
   },
   4: {
     amountNanoton: '6000000000', // 6 TON
+    priceTon: 6,
     storageKey: 'build_mining_nft_boost_pack_4_v1',
     bonusPer24h: 600,
+    title: 'Silver Mining Boost',
+    speedLabel: '6x',
+    description:
+      'Boosts daily cloud mining yield by +600 BUILD permanently upon TON confirmation.',
+    headerGradientClass:
+      'bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)]',
+    isLightHeader: false,
+    particleType: 'stars',
+    particleColorClass: 'text-slate-100 drop-shadow-[0_0_8px_rgba(241,245,249,0.95)]',
+    imagePrimary: APP_IMAGES.nftBoostPack4.primary,
+    imageFallback: APP_IMAGES.nftBoostPack4.fallback,
   },
   5: {
     amountNanoton: '8000000000', // 8 TON
+    priceTon: 8,
     storageKey: 'build_mining_nft_boost_pack_5_v1',
     bonusPer24h: 840,
+    title: 'Bronze Mining Boost',
+    speedLabel: '8x',
+    description:
+      'Maximum +840 BUILD daily mining boost activated permanently via automatic TON payment.',
+    headerGradientClass:
+      'bg-[linear-gradient(135deg,#4E2A14_0%,#7C4422_48%,#B87344_100%)]',
+    isLightHeader: false,
+    particleType: 'stars',
+    particleColorClass: 'text-orange-100 drop-shadow-[0_0_8px_rgba(254,215,170,0.95)]',
+    imagePrimary: APP_IMAGES.nftBoostPack5.primary,
+    imageFallback: APP_IMAGES.nftBoostPack5.fallback,
   },
 };
 
 interface MiningPersistedState {
   baseBalance: number;
   miningStartTime: number | null;
+}
+
+interface DailyCheckinPersistedState {
+  lastClaimTime: number | null;
+  streak: number;
 }
 
 function getOfficialTelegramUser(): TelegramWebAppUser | null {
@@ -157,6 +240,8 @@ function BuildMiningApp() {
   const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
   const [topIcon2Error, setTopIcon2Error] = useState(false);
   const [topIcon2UseFallback, setTopIcon2UseFallback] = useState(false);
+  const [dailyCheckinIconError, setDailyCheckinIconError] = useState(false);
+  const [dailyCheckinIconUseFallback, setDailyCheckinIconUseFallback] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
   const [nftImgError, setNftImgError] = useState(false);
@@ -190,6 +275,9 @@ function BuildMiningApp() {
   const [payingPackId, setPayingPackId] = useState<BoostPackId | null>(null);
   const [pendingPaymentPackId, setPendingPaymentPackId] = useState<BoostPackId | null>(null);
   const [packErrors, setPackErrors] = useState<Partial<Record<BoostPackId, string>>>({});
+  const [selectedPackId, setSelectedPackId] = useState<BoostPackId | null>(null);
+  const [sheetImgError, setSheetImgError] = useState(false);
+  const [sheetImgUseFallback, setSheetImgUseFallback] = useState(false);
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
   const sliderRef = useRef<HTMLDivElement | null>(null);
 
@@ -215,6 +303,26 @@ function BuildMiningApp() {
     return {
       baseBalance: 250.0,
       miningStartTime: null,
+    };
+  });
+
+  // Persisted Daily Check-in task state
+  const [dailyCheckinState, setDailyCheckinState] = useState<DailyCheckinPersistedState>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DAILY_CHECKIN);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          lastClaimTime: typeof parsed.lastClaimTime === 'number' ? parsed.lastClaimTime : null,
+          streak: typeof parsed.streak === 'number' ? parsed.streak : 0,
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      lastClaimTime: null,
+      streak: 0,
     };
   });
 
@@ -246,6 +354,15 @@ function BuildMiningApp() {
       // ignore storage errors
     }
   }, [miningState]);
+
+  // Save Daily Check-in state to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_DAILY_CHECKIN, JSON.stringify(dailyCheckinState));
+    } catch {
+      // ignore storage errors
+    }
+  }, [dailyCheckinState]);
 
   // Real-time ticker for 24-hour mining countdown and live balance accumulation
   useEffect(() => {
@@ -324,6 +441,46 @@ function BuildMiningApp() {
       }));
       setNow(currentTime);
     }
+  };
+
+  // Daily Check-in task availability and live 24h countdown
+  const dailyCheckinMetrics = useMemo(() => {
+    if (!dailyCheckinState.lastClaimTime) {
+      return {
+        canClaim: true,
+        remainingMs: 0,
+        streak: dailyCheckinState.streak,
+      };
+    }
+    const elapsedMs = Math.max(0, now - dailyCheckinState.lastClaimTime);
+    const remainingMs = Math.max(0, DAILY_CHECKIN_COOLDOWN_MS - elapsedMs);
+    return {
+      canClaim: remainingMs === 0,
+      remainingMs,
+      streak: dailyCheckinState.streak,
+    };
+  }, [dailyCheckinState, now]);
+
+  const handleDailyCheckin = () => {
+    if (!dailyCheckinMetrics.canClaim) return;
+    triggerHaptic('heavy');
+    const currentTime = Date.now();
+
+    setMiningState((prev) => ({
+      ...prev,
+      baseBalance: Number((prev.baseBalance + DAILY_CHECKIN_REWARD).toFixed(4)),
+    }));
+
+    setDailyCheckinState((prev) => {
+      const withinStreakWindow =
+        prev.lastClaimTime !== null &&
+        currentTime - prev.lastClaimTime <= DAILY_CHECKIN_COOLDOWN_MS * 2;
+      return {
+        lastClaimTime: currentTime,
+        streak: withinStreakWindow ? prev.streak + 1 : 1,
+      };
+    });
+    setNow(currentTime);
   };
 
   const handleWalletButtonClick = async () => {
@@ -411,6 +568,32 @@ function BuildMiningApp() {
     });
     return () => unsubscribe();
   }, [tonConnectUI]);
+
+  const openBoostPackSheet = (packId: BoostPackId) => {
+    triggerHaptic('light');
+    setSheetImgError(false);
+    setSheetImgUseFallback(false);
+    setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
+    setSelectedPackId(packId);
+  };
+
+  const closeBoostPackSheet = useCallback(() => {
+    setSelectedPackId(null);
+  }, []);
+
+  // Close half-page package sheet on Escape key
+  useEffect(() => {
+    if (selectedPackId === null) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeBoostPackSheet();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPackId, closeBoostPackSheet]);
+
+  const selectedPack = selectedPackId ? NFT_BOOST_PACK_CONFIG[selectedPackId] : null;
 
   const officialUsername = tgUser?.username
     ? `@${tgUser.username}`
@@ -912,11 +1095,91 @@ function BuildMiningApp() {
             </div>
           )}
 
-          {/* EMPTY PAGES AS REQUESTED (Tasks, Referral, NFT) */}
+          {/* TASKS PAGE */}
           {activeTab === 'tasks' && (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-16">
-              {/* Intentionally left empty per user request */}
-            </div>
+            <section aria-label="Tasks" className="flex-1 w-full flex flex-col pt-1 pb-4">
+              <div className="mb-3 flex items-baseline justify-between gap-2">
+                <h1 className="font-display text-lg font-bold tracking-tight text-white">
+                  Tasks
+                </h1>
+                <span className="text-xs text-slate-400">Earn extra BUILD</span>
+              </div>
+
+              {/* Frameless Daily Check-in Task Row (no outer box/border frame) */}
+              <div className="w-full py-3.5 border-b border-white/[0.07] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                  {/* Frameless Custom Icon */}
+                  <div className="w-11 h-11 flex items-center justify-center shrink-0">
+                    {!dailyCheckinIconError ? (
+                      <img
+                        src={
+                          dailyCheckinIconUseFallback
+                            ? APP_IMAGES.taskDailyCheckin.fallback
+                            : APP_IMAGES.taskDailyCheckin.primary
+                        }
+                        alt="Daily Check-in"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          if (!dailyCheckinIconUseFallback) {
+                            setDailyCheckinIconUseFallback(true);
+                          } else {
+                            setDailyCheckinIconError(true);
+                          }
+                        }}
+                        className="w-11 h-11 object-contain select-none"
+                      />
+                    ) : (
+                      <CalendarCheck2 className="w-8 h-8 text-amber-400" />
+                    )}
+                  </div>
+
+                  {/* Task Title & Reward Info */}
+                  <div className="min-w-0 flex-1 text-left">
+                    <h2 className="font-display text-[15px] font-semibold text-white truncate leading-snug">
+                      Daily Check-in
+                    </h2>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 font-mono-tabular">
+                      <span className="font-semibold text-amber-400">
+                        +{DAILY_CHECKIN_REWARD} BUILD
+                      </span>
+                      {dailyCheckinMetrics.streak > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>Day {dailyCheckinMetrics.streak}</span>
+                        </>
+                      )}
+                      {!dailyCheckinMetrics.canClaim && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatCountdown(dailyCheckinMetrics.remainingMs)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Check-in Action Button */}
+                <button
+                  type="button"
+                  onClick={handleDailyCheckin}
+                  disabled={!dailyCheckinMetrics.canClaim}
+                  className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all duration-150 whitespace-nowrap shrink-0 ${
+                    dailyCheckinMetrics.canClaim
+                      ? 'bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 shadow-[0_6px_16px_-4px_rgba(245,158,11,0.45)] active:scale-[0.97] cursor-pointer'
+                      : 'bg-emerald-500/15 text-emerald-300 cursor-default'
+                  }`}
+                >
+                  {dailyCheckinMetrics.canClaim ? (
+                    <span>Check in</span>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Done</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </section>
           )}
 
           {activeTab === 'referral' && (
@@ -932,7 +1195,18 @@ function BuildMiningApp() {
               className="flex-1 w-full flex flex-col gap-3.5 pt-7 pb-4"
             >
               {/* Card 1: Blue Mining Boost Package — Twinkling White Stars + Auto 1 TON Payment + Top-Breakout Transparent Image */}
-              <div className="group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet(1)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet(1);
+                  }
+                }}
+                className="group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
                 {/* Animated Twinkling White Stars Layer (appear & disappear smoothly) */}
                 <div
                   aria-hidden="true"
@@ -1018,7 +1292,10 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={() => handleBuyBoostPack(1)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBoostPackSheet(1);
+                      }}
                       disabled={activeBoostPacks[1] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
                         activeBoostPacks[1]
@@ -1100,7 +1377,18 @@ function BuildMiningApp() {
               </div>
 
               {/* Card 2: Milky White Pro Boost Package — Harmonious Twinkling Snowflakes + Auto 2 TON Payment + Top-Breakout Transparent Image */}
-              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#FFFFFF_0%,#F4F7FB_52%,#E5EFFA_100%)] border border-white/85 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(203,225,248,0.32),inset_0_1px_1px_rgba(255,255,255,1)]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet(2)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet(2);
+                  }
+                }}
+                className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#FFFFFF_0%,#F4F7FB_52%,#E5EFFA_100%)] border border-white/85 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(203,225,248,0.32),inset_0_1px_1px_rgba(255,255,255,1)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
                 {/* Animated Harmonious Snowflakes Background Layer */}
                 <div
                   aria-hidden="true"
@@ -1133,7 +1421,10 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={() => handleBuyBoostPack(2)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBoostPackSheet(2);
+                      }}
                       disabled={activeBoostPacks[2] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
                         activeBoostPacks[2]
@@ -1215,7 +1506,18 @@ function BuildMiningApp() {
               </div>
 
               {/* Card 3: Gold Mining Boost Package — Harmonious Twinkling Golden Stars + Auto 5 TON Payment + Top-Breakout Transparent Image */}
-              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#8F5B08_0%,#D49514_48%,#F5C84B_100%)] border border-amber-200/50 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(245,158,11,0.45),inset_0_1px_1px_rgba(255,248,214,0.55)]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet(3)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet(3);
+                  }
+                }}
+                className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#8F5B08_0%,#D49514_48%,#F5C84B_100%)] border border-amber-200/50 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(245,158,11,0.45),inset_0_1px_1px_rgba(255,248,214,0.55)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
                 {/* Animated Harmonious Golden Stars Background Layer */}
                 <div
                   aria-hidden="true"
@@ -1302,7 +1604,10 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={() => handleBuyBoostPack(3)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBoostPackSheet(3);
+                      }}
                       disabled={activeBoostPacks[3] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
                         activeBoostPacks[3]
@@ -1384,7 +1689,18 @@ function BuildMiningApp() {
               </div>
 
               {/* Card 4: Silver Mining Boost Package — Harmonious Twinkling Silver Stars + Auto 6 TON Payment + Top-Breakout Transparent Image */}
-              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)] border border-slate-200/55 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(148,163,184,0.42),inset_0_1px_1px_rgba(255,255,255,0.65)]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet(4)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet(4);
+                  }
+                }}
+                className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)] border border-slate-200/55 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(148,163,184,0.42),inset_0_1px_1px_rgba(255,255,255,0.65)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
                 {/* Animated Harmonious Silver Stars Background Layer */}
                 <div
                   aria-hidden="true"
@@ -1471,7 +1787,10 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={() => handleBuyBoostPack(4)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBoostPackSheet(4);
+                      }}
                       disabled={activeBoostPacks[4] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
                         activeBoostPacks[4]
@@ -1553,7 +1872,18 @@ function BuildMiningApp() {
               </div>
 
               {/* Card 5: Brown / Bronze Mining Boost Package — Harmonious Twinkling Stars + Auto 8 TON Payment + Top-Breakout Transparent Image */}
-              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#4E2A14_0%,#7C4422_48%,#B87344_100%)] border border-orange-200/45 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(124,68,34,0.48),inset_0_1px_1px_rgba(255,228,196,0.45)]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet(5)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet(5);
+                  }
+                }}
+                className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#4E2A14_0%,#7C4422_48%,#B87344_100%)] border border-orange-200/45 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(124,68,34,0.48),inset_0_1px_1px_rgba(255,228,196,0.45)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
                 {/* Animated Harmonious Stars Background Layer */}
                 <div
                   aria-hidden="true"
@@ -1640,7 +1970,10 @@ function BuildMiningApp() {
                   <div className="flex flex-col items-start gap-1">
                     <button
                       type="button"
-                      onClick={() => handleBuyBoostPack(5)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBoostPackSheet(5);
+                      }}
                       disabled={activeBoostPacks[5] || payingPackId !== null}
                       className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
                         activeBoostPacks[5]
@@ -1770,6 +2103,241 @@ function BuildMiningApp() {
             );
           })}
         </nav>
+
+        {/* 5. HALF-PAGE BOTTOM SHEET FOR NFT BOOST PACKAGES */}
+        {selectedPackId !== null && selectedPack && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedPack.title}
+            onClick={closeBoostPackSheet}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-[28px] overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.85)] animate-sheet-slide-up border-t border-white/15"
+            >
+              {/* Upper Colored Section: Matches Selected Package Color + Animated Particles + Large Transparent Image */}
+              <div
+                className={`relative px-5 pt-3 pb-10 flex flex-col items-center justify-center overflow-hidden ${selectedPack.headerGradientClass}`}
+              >
+                {/* Ambient Twinkling Particles matching the selected package */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div
+                    className={`absolute -top-12 -left-10 w-44 h-44 rounded-full blur-2xl ${
+                      selectedPack.isLightHeader ? 'bg-sky-200/40' : 'bg-white/15'
+                    }`}
+                  />
+                  {selectedPack.particleType === 'snowflakes' ? (
+                    <>
+                      <Snowflake className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedPack.particleColorClass}`} />
+                    </>
+                  ) : (
+                    <>
+                      <svg
+                        className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                      </svg>
+                      <svg
+                        className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedPack.particleColorClass}`}
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                      </svg>
+                    </>
+                  )}
+                </div>
+
+                {/* Top Drag Handle + Close Button */}
+                <div className="relative z-10 w-full flex items-center justify-center mb-2">
+                  <span
+                    aria-hidden="true"
+                    className={`w-10 h-1 rounded-full ${
+                      selectedPack.isLightHeader ? 'bg-slate-900/20' : 'bg-white/40'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={closeBoostPackSheet}
+                    aria-label="Close package details"
+                    className={`absolute right-0 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer ${
+                      selectedPack.isLightHeader
+                        ? 'bg-slate-900/10 hover:bg-slate-900/15 text-slate-800'
+                        : 'bg-black/25 hover:bg-black/40 text-white'
+                    }`}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Prominent Centered Transparent Package Image */}
+                <div className="relative z-10 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center">
+                  {!sheetImgError ? (
+                    <img
+                      src={
+                        sheetImgUseFallback
+                          ? selectedPack.imageFallback
+                          : selectedPack.imagePrimary
+                      }
+                      alt={selectedPack.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!sheetImgUseFallback) {
+                          setSheetImgUseFallback(true);
+                        } else {
+                          setSheetImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)] select-none"
+                    />
+                  ) : (
+                    <Gem
+                      className={`w-16 h-16 ${
+                        selectedPack.isLightHeader ? 'text-sky-500' : 'text-white/90'
+                      }`}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Lower App-Colored Rounded Section: Package Details & Professional TON Payment Button */}
+              <div className="relative z-10 -mt-6 rounded-t-[26px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-5 pb-7 space-y-4">
+                <div className="text-center space-y-1">
+                  <h2 className="font-display text-xl font-bold text-white tracking-tight">
+                    {selectedPack.title}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Permanent Cloud Mining Boost · TON Network
+                  </p>
+                </div>
+
+                {/* Structured Package Specs Strip */}
+                <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-y border-white/[0.07] py-3.5 text-center">
+                  <div className="px-2">
+                    <div className="text-[11px] text-slate-400">Speed</div>
+                    <div className="font-mono-tabular text-sm font-bold text-white mt-0.5">
+                      {selectedPack.speedLabel}
+                    </div>
+                  </div>
+                  <div className="px-2">
+                    <div className="text-[11px] text-slate-400">Daily Bonus</div>
+                    <div className="font-mono-tabular text-sm font-bold text-amber-400 mt-0.5">
+                      +{selectedPack.bonusPer24h} BUILD
+                    </div>
+                  </div>
+                  <div className="px-2">
+                    <div className="text-[11px] text-slate-400">Duration</div>
+                    <div className="font-display text-sm font-bold text-emerald-400 mt-0.5">
+                      Lifetime
+                    </div>
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-300/90 text-center leading-relaxed px-2">
+                  {selectedPack.description}
+                </p>
+
+                {/* Primary Professional Automatic TON Payment Button */}
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleBuyBoostPack(selectedPackId)}
+                    disabled={activeBoostPacks[selectedPackId] || payingPackId !== null}
+                    className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2.5 transition-all duration-150 whitespace-nowrap ${
+                      activeBoostPacks[selectedPackId]
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 cursor-default'
+                        : payingPackId === selectedPackId
+                        ? 'bg-[#0088CC]/80 text-white cursor-wait'
+                        : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_24px_-4px_rgba(0,152,234,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
+                    }`}
+                  >
+                    {activeBoostPacks[selectedPackId] ? (
+                      <>
+                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                        <span>Package Activated</span>
+                      </>
+                    ) : payingPackId === selectedPackId ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                        <span>Confirming in Wallet...</span>
+                      </>
+                    ) : (
+                      <>
+                        <svg
+                          className="w-4 h-4 shrink-0"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          <path
+                            d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M12 4V21.2"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span>Pay {selectedPack.priceTon} TON &amp; Activate</span>
+                      </>
+                    )}
+                  </button>
+
+                  {packErrors[selectedPackId] && (
+                    <p className="text-xs text-amber-300 text-center font-medium">
+                      {packErrors[selectedPackId]}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
