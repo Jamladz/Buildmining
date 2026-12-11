@@ -6,6 +6,21 @@
     --font-display: 'Plus Jakarta Sans', 'Cairo', sans-serif;
     --font-sans: 'Cairo', 'Plus Jakarta Sans', sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
+    --app-safe-top: calc(
+      var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) +
+      var(--tg-content-safe-area-inset-top, 0px)
+    );
+    --app-safe-bottom: max(
+      var(--tg-safe-area-inset-bottom, 0px),
+      var(--tg-content-safe-area-inset-bottom, 0px),
+      env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  html,
+  body {
+    overscroll-behavior-y: none;
+    background-color: #05080f;
   }
 
   body {
@@ -14,6 +29,23 @@
     color: #f1f5f9;
     overflow-x: hidden;
   }
+}
+
+.tg-app-viewport {
+  min-height: var(--tg-viewport-stable-height, 100dvh);
+}
+
+.tg-app-shell {
+  padding-top: calc(3.5rem + var(--app-safe-top));
+  padding-bottom: calc(6rem + var(--app-safe-bottom));
+}
+
+.tg-app-header {
+  padding-top: var(--app-safe-top);
+}
+
+.tg-app-dock {
+  bottom: calc(0.75rem + var(--app-safe-bottom));
 }
 
 .font-display {

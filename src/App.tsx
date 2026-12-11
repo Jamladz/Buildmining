@@ -687,22 +687,102 @@ function BuildMiningApp() {
 
   const [now, setNow] = useState<number>(() => Date.now());
 
-  // Initialize Official Telegram WebApp SDK and read live Telegram User profile
+  // Initialize Official Telegram WebApp SDK (Fullscreen Mode + Safe Area + User Profile)
   useEffect(() => {
     const webApp = window.Telegram?.WebApp;
+    const rootStyle = document.documentElement.style;
+
+    const syncTelegramSafeArea = () => {
+      if (!webApp) return;
+      try {
+        const deviceInset = webApp.safeAreaInset;
+        const contentInset = webApp.contentSafeAreaInset;
+        if (deviceInset || contentInset) {
+          const topInset = Math.max(0, (deviceInset?.top ?? 0) + (contentInset?.top ?? 0));
+          const bottomInset = Math.max(
+            0,
+            deviceInset?.bottom ?? 0,
+            contentInset?.bottom ?? 0
+          );
+          if (topInset > 0) {
+            rootStyle.setProperty('--app-safe-top', `${topInset}px`);
+          } else {
+            rootStyle.removeProperty('--app-safe-top');
+          }
+          if (bottomInset > 0) {
+            rootStyle.setProperty('--app-safe-bottom', `${bottomInset}px`);
+          } else {
+            rootStyle.removeProperty('--app-safe-bottom');
+          }
+        }
+      } catch {
+        // ignore safe area read errors outside Telegram
+      }
+    };
+
     if (webApp) {
       try {
         webApp.ready();
         webApp.expand();
+
+        // Match Telegram native chrome bars to dark app background
+        webApp.setHeaderColor?.('#070b14');
+        webApp.setBackgroundColor?.('#05080f');
+        webApp.setBottomBarColor?.('#070b14');
+
+        // Prevent accidental swipe-down closing in fullscreen (Bot API 7.7+)
+        if (
+          (!webApp.isVersionAtLeast || webApp.isVersionAtLeast('7.7')) &&
+          typeof webApp.disableVerticalSwipes === 'function'
+        ) {
+          webApp.disableVerticalSwipes();
+        }
+
+        // Request official Telegram Mini App Fullscreen Mode (Bot API 8.0+)
+        const supportsFullscreen =
+          typeof webApp.requestFullscreen === 'function' &&
+          (!webApp.isVersionAtLeast || webApp.isVersionAtLeast('8.0'));
+        if (supportsFullscreen && !webApp.isFullscreen) {
+          webApp.requestFullscreen?.();
+        }
+
+        // Lock portrait orientation on mobile Telegram clients when supported
+        if (
+          (webApp.platform === 'ios' || webApp.platform === 'android') &&
+          typeof webApp.lockOrientation === 'function' &&
+          (!webApp.isVersionAtLeast || webApp.isVersionAtLeast('8.0'))
+        ) {
+          webApp.lockOrientation();
+        }
+
+        syncTelegramSafeArea();
+        webApp.onEvent?.('fullscreenChanged', syncTelegramSafeArea);
+        webApp.onEvent?.('safeAreaChanged', syncTelegramSafeArea);
+        webApp.onEvent?.('contentSafeAreaChanged', syncTelegramSafeArea);
+        webApp.onEvent?.('viewportChanged', syncTelegramSafeArea);
       } catch {
         // ignore outside Telegram environment
       }
     }
+
     const officialUser = getOfficialTelegramUser();
     if (officialUser) {
       setTgUser(officialUser);
       setAvatarError(false);
     }
+
+    return () => {
+      if (webApp?.offEvent) {
+        try {
+          webApp.offEvent('fullscreenChanged', syncTelegramSafeArea);
+          webApp.offEvent('safeAreaChanged', syncTelegramSafeArea);
+          webApp.offEvent('contentSafeAreaChanged', syncTelegramSafeArea);
+          webApp.offEvent('viewportChanged', syncTelegramSafeArea);
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
   }, []);
 
   // Subscribe to Firebase Auth readiness gate
@@ -1937,9 +2017,9 @@ function BuildMiningApp() {
   const userTwoLetterInitials = getFirstTwoUsernameChars(tgUser);
 
   return (
-    <div className="min-h-screen bg-[#05080f] text-slate-100 flex flex-col justify-between selection:bg-amber-500/30 selection:text-amber-200">
+    <div className="tg-app-viewport bg-[#05080f] text-slate-100 flex flex-col justify-between selection:bg-amber-500/30 selection:text-amber-200">
       {/* Main Responsive Shell: Mobile-native feel on phones, centered high-craft frame on larger screens */}
-      <div className="w-full max-w-md mx-auto min-h-screen flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative pt-14 pb-24 overflow-x-clip shadow-[0_0_80px_rgba(0,0,0,0.85)]">
+      <div className="tg-app-viewport tg-app-shell w-full max-w-md mx-auto flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative overflow-x-clip shadow-[0_0_80px_rgba(0,0,0,0.85)]">
         {/* Subtle Ambient Background Lighting */}
         <div
           aria-hidden="true"
@@ -1954,59 +2034,61 @@ function BuildMiningApp() {
           }`}
         />
 
-        {/* 1. FIXED TOP HEADER: App Name ("Build Mining") + TON Connect Wallet Button */}
-        <header className="fixed top-0 left-0 right-0 z-40 max-w-md mx-auto h-14 px-4 bg-[#070b14]/90 backdrop-blur-xl border-b border-white/[0.07] border-x border-x-white/[0.06] flex items-center justify-between gap-4 shadow-[0_6px_20px_rgba(0,0,0,0.35)]">
-          {/* Brand Wordmark */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="font-display text-[17px] font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-amber-200/90 bg-clip-text text-transparent whitespace-nowrap shrink-0">
-              Build Mining
-            </span>
-          </div>
+        {/* 1. FIXED TOP HEADER: App Name ("Build Mining") + TON Connect Wallet Button (Telegram Fullscreen Safe-Area Aware) */}
+        <header className="tg-app-header fixed top-0 left-0 right-0 z-40 max-w-md mx-auto bg-[#070b14]/90 backdrop-blur-xl border-b border-white/[0.07] border-x border-x-white/[0.06] shadow-[0_6px_20px_rgba(0,0,0,0.35)]">
+          <div className="h-14 px-4 flex items-center justify-between gap-4">
+            {/* Brand Wordmark */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="font-display text-[17px] font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-amber-200/90 bg-clip-text text-transparent whitespace-nowrap shrink-0">
+                Build Mining
+              </span>
+            </div>
 
-          {/* TON Connect Button with Official TON Diamond Emblem */}
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={handleWalletButtonClick}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
-                wallet && userFriendlyAddress
-                  ? 'bg-slate-900/90 hover:bg-slate-800/90 text-amber-300 border border-amber-500/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_4px_14px_rgba(0,152,234,0.35),inset_0_1px_0_rgba(255,255,255,0.28)]'
-              }`}
-              title={wallet ? 'Disconnect TON Wallet' : 'Connect TON Wallet'}
-            >
-              {/* Official TON Diamond SVG Icon */}
-              <svg
-                className="w-3.5 h-3.5 shrink-0"
-                viewBox="0 0 24 24"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
+            {/* TON Connect Button with Official TON Diamond Emblem */}
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={handleWalletButtonClick}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all duration-150 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                  wallet && userFriendlyAddress
+                    ? 'bg-slate-900/90 hover:bg-slate-800/90 text-amber-300 border border-amber-500/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                    : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_4px_14px_rgba(0,152,234,0.35),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                }`}
+                title={wallet ? 'Disconnect TON Wallet' : 'Connect TON Wallet'}
               >
-                <path
-                  d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M12 4V21.2"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                />
-              </svg>
-              {wallet && userFriendlyAddress ? (
-                <>
-                  <span className="font-mono-tabular">
-                    {shortenTonAddress(userFriendlyAddress)}
-                  </span>
-                  <LogOut className="w-3.5 h-3.5 text-slate-400 ms-0.5" />
-                </>
-              ) : (
-                <span>Connect Wallet</span>
-              )}
-            </button>
+                {/* Official TON Diamond SVG Icon */}
+                <svg
+                  className="w-3.5 h-3.5 shrink-0"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M12 4V21.2"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                {wallet && userFriendlyAddress ? (
+                  <>
+                    <span className="font-mono-tabular">
+                      {shortenTonAddress(userFriendlyAddress)}
+                    </span>
+                    <LogOut className="w-3.5 h-3.5 text-slate-400 ms-0.5" />
+                  </>
+                ) : (
+                  <span>Connect Wallet</span>
+                )}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -4998,7 +5080,7 @@ function BuildMiningApp() {
         </main>
 
         {/* 4. FIXED FLOATING ROUNDED BOTTOM NAVIGATION DOCK (Mining, Tasks, Referral, NFT) */}
-        <div className="fixed bottom-3 left-0 right-0 z-40 max-w-md mx-auto px-4 pointer-events-none">
+        <div className="tg-app-dock fixed left-0 right-0 z-40 max-w-md mx-auto px-4 pointer-events-none">
           <nav
             aria-label="Main Navigation"
             className="pointer-events-auto w-full h-[64px] rounded-[26px] bg-[#0c1322]/90 backdrop-blur-2xl border border-white/[0.1] grid grid-cols-4 items-center gap-1 p-1.5 shadow-[0_14px_34px_-6px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]"
