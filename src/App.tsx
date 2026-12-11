@@ -20,6 +20,7 @@ import {
   Clock,
   CheckCircle2,
   ArrowRight,
+  ArrowLeft,
   LogOut,
   Loader2,
   Zap,
@@ -34,6 +35,8 @@ import {
   Gift,
   UserPlus,
   RefreshCw,
+  Wallet,
+  ArrowUpRight,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
@@ -42,6 +45,7 @@ import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 import {
   auth,
   createReferralRecord,
+  createWithdrawalRequest,
   ensureMinerProfile,
   fetchInvitedFriends,
   recordMinerActivity,
@@ -50,7 +54,7 @@ import {
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-type MainTab = 'mining' | 'tasks' | 'referral' | 'nft';
+type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
 type SheetPackId = 'free' | BoostPackId;
@@ -419,6 +423,17 @@ function BuildMiningApp() {
   const [invitedFriends, setInvitedFriends] = useState<CloudReferralRecord[]>([]);
   const [loadingReferrals, setLoadingReferrals] = useState(false);
   const referralProcessedRef = useRef(false);
+  const [profileWithdrawImgError, setProfileWithdrawImgError] = useState(false);
+  const [profileWithdrawImgUseFallback, setProfileWithdrawImgUseFallback] = useState(false);
+  const [withdrawSheetOpen, setWithdrawSheetOpen] = useState(false);
+  const [withdrawTonAddress, setWithdrawTonAddress] = useState('');
+  const [withdrawAmountInput, setWithdrawAmountInput] = useState('');
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
+  const [withdrawSuccess, setWithdrawSuccess] = useState<{
+    amount: number;
+    address: string;
+  } | null>(null);
+  const [withdrawSubmitting, setWithdrawSubmitting] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [topIcon1Error, setTopIcon1Error] = useState(false);
   const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
@@ -1452,15 +1467,106 @@ function BuildMiningApp() {
 
   // Close half-page package sheet on Escape key
   useEffect(() => {
-    if (selectedPackId === null) return;
+    if (selectedPackId === null && !withdrawSheetOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        closeBoostPackSheet();
+        if (withdrawSheetOpen) {
+          setWithdrawSheetOpen(false);
+        } else {
+          closeBoostPackSheet();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedPackId, closeBoostPackSheet]);
+  }, [selectedPackId, withdrawSheetOpen, closeBoostPackSheet]);
+
+  const openWithdrawSheet = () => {
+    triggerHaptic('medium');
+    setWithdrawError(null);
+    setWithdrawSuccess(null);
+    if (!withdrawTonAddress && userFriendlyAddress) {
+      setWithdrawTonAddress(userFriendlyAddress);
+    }
+    setWithdrawSheetOpen(true);
+  };
+
+  const closeWithdrawSheet = useCallback(() => {
+    if (withdrawSubmitting) return;
+    setWithdrawSheetOpen(false);
+  }, [withdrawSubmitting]);
+
+  const handleWithdrawSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (withdrawSubmitting) return;
+
+    const cleanAddress = withdrawTonAddress.trim();
+    const parsedAmount = Number(withdrawAmountInput.replace(',', '.'));
+    const availableBalance = Number(miningState.baseBalance.toFixed(4));
+
+    const isValidTonAddr =
+      /^(EQ|UQ|kQ|0Q)[A-Za-z0-9_-]{46}$/.test(cleanAddress) ||
+      /^-?\d+:[0-9a-fA-F]{64}$/.test(cleanAddress);
+
+    if (!cleanAddress || !isValidTonAddr) {
+      triggerHaptic('light');
+      setWithdrawError('Please enter a valid TON wallet address (e.g. UQ... or EQ...)');
+      return;
+    }
+
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      triggerHaptic('light');
+      setWithdrawError('Please enter a valid BUILD amount greater than 0');
+      return;
+    }
+
+    if (parsedAmount > availableBalance) {
+      triggerHaptic('light');
+      setWithdrawError(`Insufficient confirmed balance (Available: ${availableBalance.toFixed(4)} BUILD)`);
+      return;
+    }
+
+    setWithdrawError(null);
+    setWithdrawSubmitting(true);
+    triggerHaptic('heavy');
+
+    const amountRounded = Number(parsedAmount.toFixed(4));
+    const nextBalance = Number(Math.max(0, availableBalance - amountRounded).toFixed(4));
+
+    try {
+      setMiningState((prev) => ({
+        ...prev,
+        baseBalance: nextBalance,
+      }));
+
+      const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+      if (uid) {
+        await updateMinerFields(uid, { baseBalance: nextBalance });
+        await Promise.all([
+          createWithdrawalRequest(uid, {
+            tonAddress: cleanAddress,
+            amount: amountRounded,
+          }),
+          recordMinerActivity(
+            uid,
+            'withdraw_request',
+            amountRounded,
+            `Withdraw to ${shortenTonAddress(cleanAddress)}`
+          ),
+        ]);
+      }
+
+      setWithdrawSuccess({
+        amount: amountRounded,
+        address: cleanAddress,
+      });
+      setWithdrawAmountInput('');
+    } catch {
+      setWithdrawError('Unable to process withdrawal right now. Please try again.');
+    } finally {
+      setWithdrawSubmitting(false);
+    }
+  };
 
   const selectedPaidPack =
     selectedPackId !== null && selectedPackId !== 'free'
@@ -1468,6 +1574,147 @@ function BuildMiningApp() {
       : null;
   const selectedSheetMeta =
     selectedPackId === 'free' ? FREE_STARTER_NFT_META : selectedPaidPack;
+
+  const ownedProfileNfts = useMemo(() => {
+    const items: Array<{
+      id: SheetPackId;
+      title: string;
+      subtitle: string;
+      gradientClass: string;
+      borderShadowClass: string;
+      isLight: boolean;
+      particleType: 'stars' | 'snowflakes';
+      particleColorClass: string;
+      imagePrimary: string;
+      imageFallback: string;
+      imgError: boolean;
+      imgUseFallback: boolean;
+      onImgError: () => void;
+    }> = [];
+
+    if (hasFreeStarterNft) {
+      items.push({
+        id: 'free',
+        title: FREE_STARTER_NFT_META.title,
+        subtitle: `${FREE_STARTER_NFT_META.speedLabel} Speed · ${FREE_STARTER_NFT_META.dailyYield} BUILD / 24h`,
+        gradientClass: FREE_STARTER_NFT_META.headerGradientClass,
+        borderShadowClass:
+          'border-orange-200/40 shadow-[0_10px_26px_-8px_rgba(234,88,12,0.52),inset_0_1px_1px_rgba(255,255,255,0.38)]',
+        isLight: false,
+        particleType: 'stars',
+        particleColorClass: FREE_STARTER_NFT_META.particleColorClass,
+        imagePrimary: FREE_STARTER_NFT_META.imagePrimary,
+        imageFallback: FREE_STARTER_NFT_META.imageFallback,
+        imgError: freeStarterImgError,
+        imgUseFallback: freeStarterImgUseFallback,
+        onImgError: () => {
+          if (!freeStarterImgUseFallback) {
+            setFreeStarterImgUseFallback(true);
+          } else {
+            setFreeStarterImgError(true);
+          }
+        },
+      });
+    }
+
+    const paidConfigs: Array<{
+      id: BoostPackId;
+      borderShadowClass: string;
+      imgError: boolean;
+      imgUseFallback: boolean;
+      setImgError: React.Dispatch<React.SetStateAction<boolean>>;
+      setImgUseFallback: React.Dispatch<React.SetStateAction<boolean>>;
+    }> = [
+      {
+        id: 1,
+        borderShadowClass:
+          'border-sky-200/35 shadow-[0_10px_26px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)]',
+        imgError: boostPack1ImgError,
+        imgUseFallback: boostPack1ImgUseFallback,
+        setImgError: setBoostPack1ImgError,
+        setImgUseFallback: setBoostPack1ImgUseFallback,
+      },
+      {
+        id: 2,
+        borderShadowClass:
+          'border-white/80 shadow-[0_10px_26px_-8px_rgba(148,163,184,0.35),inset_0_1px_1px_rgba(255,255,255,0.9)]',
+        imgError: boostPack2ImgError,
+        imgUseFallback: boostPack2ImgUseFallback,
+        setImgError: setBoostPack2ImgError,
+        setImgUseFallback: setBoostPack2ImgUseFallback,
+      },
+      {
+        id: 3,
+        borderShadowClass:
+          'border-yellow-200/50 shadow-[0_10px_26px_-8px_rgba(234,179,8,0.48),inset_0_1px_1px_rgba(255,255,255,0.45)]',
+        imgError: boostPack3ImgError,
+        imgUseFallback: boostPack3ImgUseFallback,
+        setImgError: setBoostPack3ImgError,
+        setImgUseFallback: setBoostPack3ImgUseFallback,
+      },
+      {
+        id: 4,
+        borderShadowClass:
+          'border-slate-200/55 shadow-[0_10px_26px_-8px_rgba(148,163,184,0.42),inset_0_1px_1px_rgba(255,255,255,0.65)]',
+        imgError: boostPack4ImgError,
+        imgUseFallback: boostPack4ImgUseFallback,
+        setImgError: setBoostPack4ImgError,
+        setImgUseFallback: setBoostPack4ImgUseFallback,
+      },
+      {
+        id: 5,
+        borderShadowClass:
+          'border-amber-200/40 shadow-[0_10px_26px_-8px_rgba(180,83,9,0.48),inset_0_1px_1px_rgba(255,255,255,0.35)]',
+        imgError: boostPack5ImgError,
+        imgUseFallback: boostPack5ImgUseFallback,
+        setImgError: setBoostPack5ImgError,
+        setImgUseFallback: setBoostPack5ImgUseFallback,
+      },
+    ];
+
+    for (const cfg of paidConfigs) {
+      if (!activeBoostPacks[cfg.id]) continue;
+      const meta = NFT_BOOST_PACK_CONFIG[cfg.id];
+      items.push({
+        id: cfg.id,
+        title: meta.title,
+        subtitle: `${meta.speedLabel} Speed · +${meta.bonusPer24h} BUILD / 24h`,
+        gradientClass: meta.headerGradientClass,
+        borderShadowClass: cfg.borderShadowClass,
+        isLight: meta.isLightHeader,
+        particleType: meta.particleType,
+        particleColorClass: meta.particleColorClass,
+        imagePrimary: meta.imagePrimary,
+        imageFallback: meta.imageFallback,
+        imgError: cfg.imgError,
+        imgUseFallback: cfg.imgUseFallback,
+        onImgError: () => {
+          if (!cfg.imgUseFallback) {
+            cfg.setImgUseFallback(true);
+          } else {
+            cfg.setImgError(true);
+          }
+        },
+      });
+    }
+
+    return items;
+  }, [
+    hasFreeStarterNft,
+    activeBoostPacks,
+    freeStarterImgError,
+    freeStarterImgUseFallback,
+    boostPack1ImgError,
+    boostPack1ImgUseFallback,
+    boostPack2ImgError,
+    boostPack2ImgUseFallback,
+    boostPack3ImgError,
+    boostPack3ImgUseFallback,
+    boostPack4ImgError,
+    boostPack4ImgUseFallback,
+    boostPack5ImgError,
+    boostPack5ImgUseFallback,
+  ]);
 
   const officialUsername = tgUser?.username
     ? `@${tgUser.username}`
@@ -1557,9 +1804,17 @@ function BuildMiningApp() {
             aria-label="User and actions bar"
             className="relative z-10 px-4 pt-3 pb-1 flex items-center justify-between gap-3"
           >
-            {/* Side A: Official Telegram User Avatar (no outer frame) + Telegram Username */}
-            <div className="flex items-center gap-3 min-h-[40px] text-left">
-              <div className="relative w-9 h-9 rounded-full overflow-hidden bg-white/[0.06] flex items-center justify-center shrink-0">
+            {/* Side A: Clickable Telegram User Avatar (no outer frame) + Telegram Username -> Opens Profile Page */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setActiveTab('profile');
+              }}
+              aria-label="Open Profile"
+              className="group flex items-center gap-3 min-h-[40px] text-left cursor-pointer active:scale-[0.98] transition-transform duration-150 focus:outline-none"
+            >
+              <div className="relative w-9 h-9 rounded-full overflow-hidden bg-white/[0.06] ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-all flex items-center justify-center shrink-0">
                 {!avatarError && tgUser?.photo_url ? (
                   <img
                     src={tgUser.photo_url}
@@ -1575,7 +1830,7 @@ function BuildMiningApp() {
                 )}
               </div>
               <div className="flex flex-col items-start overflow-hidden">
-                <span className="text-[13px] font-semibold text-white font-mono-tabular truncate max-w-[175px] leading-tight">
+                <span className="text-[13px] font-semibold text-white group-hover:text-sky-200 transition-colors font-mono-tabular truncate max-w-[175px] leading-tight">
                   {officialUsername}
                 </span>
                 <span className="text-[11px] text-slate-400 truncate max-w-[175px] leading-tight mt-0.5">
@@ -1584,7 +1839,7 @@ function BuildMiningApp() {
                     : 'Telegram Miner'}
                 </span>
               </div>
-            </div>
+            </button>
 
             {/* Side B: Two Frameless Custom Icon Images (no pages yet — to be added later) */}
             <div className="flex items-center gap-1.5 shrink-0">
@@ -3594,6 +3849,412 @@ function BuildMiningApp() {
               </div>
             </section>
           )}
+
+          {/* PROFILE PAGE: Blue Twinkling-Star Upper Hero with User Avatar & Username + Empty Rounded App-Colored Lower Section */}
+          {activeTab === 'profile' && (
+            <section
+              aria-label="User Profile"
+              className="flex-1 flex flex-col -mx-4 -mt-4 -mb-4"
+            >
+              {/* UPPER SECTION: Blue Gradient + Harmonious Twinkling White Stars + User Photo & Username */}
+              <div className="relative overflow-hidden px-5 pt-10 pb-14 flex flex-col items-center text-center bg-[linear-gradient(135deg,#005B99_0%,#0088CC_48%,#22B3F4_100%)]">
+                {/* Back Button to Mining Page */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setActiveTab('mining');
+                  }}
+                  aria-label="Back to Mining"
+                  className="absolute top-4 left-4 z-20 min-w-[38px] min-h-[38px] rounded-full bg-black/20 hover:bg-black/30 backdrop-blur-md border border-white/25 flex items-center justify-center text-white transition-all duration-150 active:scale-90 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+
+                {/* Harmonious Twinkling White Stars Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-white/15 blur-3xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-6 left-16 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-7 right-8 w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute top-20 left-8 w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-24 right-12 w-3.5 h-3.5 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-14 left-10 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute bottom-12 right-8 w-3.5 h-3.5 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-14 left-[27%] w-2.5 h-2.5 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-12 right-[26%] w-2.5 h-2.5 text-white/90"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-16 left-[24%] w-2.5 h-2.5 text-white/80"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute bottom-16 right-[23%] w-3 h-3 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                </div>
+
+                {/* Centered User Avatar */}
+                <div className="relative z-10 w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-[3px] border-white/55 bg-white/15 backdrop-blur-md flex items-center justify-center shadow-[0_16px_38px_rgba(0,42,80,0.48),inset_0_1px_2px_rgba(255,255,255,0.5)]">
+                  {!avatarError && tgUser?.photo_url ? (
+                    <img
+                      src={tgUser.photo_url}
+                      alt={officialUsername}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-3xl font-bold tracking-wider text-white uppercase select-none drop-shadow-sm">
+                      {userTwoLetterInitials}
+                    </span>
+                  )}
+                </div>
+
+                {/* Centered Username */}
+                <h1 className="relative z-10 font-display text-xl sm:text-2xl font-bold text-white tracking-tight mt-4 drop-shadow-sm max-w-[280px] truncate">
+                  {officialUsername}
+                </h1>
+                {tgUser && (tgUser.first_name || tgUser.last_name) && tgUser.username && (
+                  <p className="relative z-10 text-xs text-sky-50/90 mt-1 max-w-[260px] truncate">
+                    {[tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ')}
+                  </p>
+                )}
+              </div>
+
+              {/* LOWER SECTION: App Dark Background with Rounded Top Corners — Uniform Slim Cards Stack */}
+              <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-4 pt-8 pb-8 shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
+                <div className="flex flex-col gap-7">
+                  {/* Blue BUILD Balance & Withdraw Card — Exact Same Slim Size as Owned NFT Cards */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={openWithdrawSheet}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openWithdrawSheet();
+                      }
+                    }}
+                    className="group relative overflow-visible w-full min-h-[82px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/40 px-4 py-2.5 flex items-center justify-between gap-2 shadow-[0_10px_24px_-8px_rgba(0,152,234,0.48),inset_0_1px_1px_rgba(255,255,255,0.38)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                  >
+                    {/* Harmonious Twinkling White Stars Background Layer */}
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                    >
+                      <div className="absolute -top-10 -left-8 w-32 h-32 rounded-full bg-white/15 blur-2xl" />
+                      <svg
+                        className="animate-star-twinkle-1 absolute top-2 left-4 w-3 h-3 text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.9)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-2 absolute top-3 left-[42%] w-3.5 h-3.5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.95)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-4 absolute bottom-2 left-[52%] w-2.5 h-2.5 text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.85)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-5 absolute top-2 right-[32%] w-3.5 h-3.5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                      <svg
+                        className="animate-star-twinkle-3 absolute bottom-2.5 right-[28%] w-2.5 h-2.5 text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.85)]"
+                        viewBox="0 0 24 24"
+                        fill="currentColor"
+                      >
+                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                      </svg>
+                    </div>
+
+                    {/* Left Slim Content: BUILD Balance + Compact Withdraw Button */}
+                    <div className="relative z-10 flex flex-col items-start justify-center min-w-0 flex-1 text-left pr-24 sm:pr-28">
+                      <span className="text-[10px] font-semibold text-sky-100/85 uppercase tracking-wider leading-none">
+                        BUILD Balance
+                      </span>
+                      <div className="flex items-baseline gap-1 mt-1 font-mono-tabular leading-tight max-w-full">
+                        <span className="text-[16px] font-bold text-white tracking-tight truncate drop-shadow-sm">
+                          {miningMetrics.displayBalance.toLocaleString('en-US', {
+                            minimumFractionDigits: 4,
+                            maximumFractionDigits: 4,
+                          })}
+                        </span>
+                        <span className="text-[11px] font-bold text-amber-200 tracking-wide shrink-0">
+                          BUILD
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openWithdrawSheet();
+                        }}
+                        className="mt-1.5 h-[24px] px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 bg-white hover:bg-sky-50 text-[#0077B5] shadow-[0_3px_10px_rgba(0,0,0,0.18)] active:scale-[0.97] transition-all duration-150 whitespace-nowrap cursor-pointer"
+                      >
+                        <span>Withdraw</span>
+                        <ArrowUpRight className="w-3 h-3 shrink-0" />
+                      </button>
+                    </div>
+
+                    {/* Right Side Unframed Transparent Image: Matching Slim NFT Card Breakout */}
+                    <div className="absolute -top-6 right-2 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                      {!profileWithdrawImgError ? (
+                        <img
+                          src={
+                            profileWithdrawImgUseFallback
+                              ? APP_IMAGES.profileWithdrawCard.fallback
+                              : APP_IMAGES.profileWithdrawCard.primary
+                          }
+                          alt="Withdraw BUILD Balance"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            if (!profileWithdrawImgUseFallback) {
+                              setProfileWithdrawImgUseFallback(true);
+                            } else {
+                              setProfileWithdrawImgError(true);
+                            }
+                          }}
+                          className="w-full h-full object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.05]"
+                        />
+                      ) : (
+                        <Wallet className="w-12 h-12 text-white/90 drop-shadow-md" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Owned Slim NFT Cards — No Floating Header Between Cards; "My NFT Cards (n)" Placed Inside Card */}
+                  {ownedProfileNfts.length > 0 ? (
+                    ownedProfileNfts.map((nft, index) => (
+                      <div
+                        key={String(nft.id)}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openBoostPackSheet(nft.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openBoostPackSheet(nft.id);
+                          }
+                        }}
+                        className={`group relative overflow-visible w-full min-h-[82px] rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-2 cursor-pointer active:scale-[0.99] transition-all duration-150 ${nft.gradientClass} ${nft.borderShadowClass}`}
+                      >
+                        {/* Ambient Twinkling Stars or Snowflakes matching each NFT card */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                        >
+                          <div
+                            className={`absolute -top-10 -left-8 w-32 h-32 rounded-full blur-2xl ${
+                              nft.isLight ? 'bg-sky-200/35' : 'bg-white/15'
+                            }`}
+                          />
+                          {nft.particleType === 'snowflakes' ? (
+                            <>
+                              <Snowflake
+                                className={`animate-star-twinkle-1 absolute top-2 left-4 w-3 h-3 ${nft.particleColorClass}`}
+                              />
+                              <Snowflake
+                                className={`animate-star-twinkle-3 absolute bottom-2 left-[44%] w-3 h-3 ${nft.particleColorClass}`}
+                              />
+                              <Snowflake
+                                className={`animate-star-twinkle-4 absolute top-2.5 right-[34%] w-3.5 h-3.5 ${nft.particleColorClass}`}
+                              />
+                              <Snowflake
+                                className={`animate-star-twinkle-6 absolute bottom-2.5 right-[28%] w-2.5 h-2.5 ${nft.particleColorClass}`}
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <svg
+                                className={`animate-star-twinkle-1 absolute top-2 left-4 w-3 h-3 ${nft.particleColorClass}`}
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                              >
+                                <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                              </svg>
+                              <svg
+                                className={`animate-star-twinkle-2 absolute top-3 left-[42%] w-3.5 h-3.5 ${nft.particleColorClass}`}
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                              >
+                                <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                              </svg>
+                              <svg
+                                className={`animate-star-twinkle-4 absolute bottom-2 left-[52%] w-2.5 h-2.5 ${nft.particleColorClass}`}
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                              >
+                                <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                              </svg>
+                              <svg
+                                className={`animate-star-twinkle-5 absolute top-2 right-[32%] w-3.5 h-3.5 ${nft.particleColorClass}`}
+                                viewBox="0 0 24 24"
+                                fill="currentColor"
+                              >
+                                <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                              </svg>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Left Slim Card Info */}
+                        <div className="relative z-10 flex flex-col items-start justify-center min-w-0 flex-1 text-left pr-24 sm:pr-28">
+                          {index === 0 && (
+                            <span
+                              className={`text-[10px] font-semibold uppercase tracking-wider leading-none mb-1 font-mono-tabular ${
+                                nft.isLight ? 'text-slate-500' : 'text-white/80'
+                              }`}
+                            >
+                              My NFT Cards ({ownedProfileNfts.length})
+                            </span>
+                          )}
+                          <div className="flex items-center gap-1.5 max-w-full">
+                            <h3
+                              className={`font-display text-[15px] font-bold leading-tight tracking-tight truncate ${
+                                nft.isLight ? 'text-slate-900' : 'text-white drop-shadow-sm'
+                              }`}
+                            >
+                              {nft.title}
+                            </h3>
+                            <CheckCircle2
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                nft.isLight ? 'text-emerald-600' : 'text-emerald-200'
+                              }`}
+                            />
+                          </div>
+                          <p
+                            className={`text-xs font-mono-tabular font-semibold mt-1 truncate ${
+                              nft.isLight ? 'text-slate-600' : 'text-white/90'
+                            }`}
+                          >
+                            {nft.subtitle}
+                          </p>
+                        </div>
+
+                        {/* Right Side Unframed Transparent Image breaking cleanly above the top edge */}
+                        <div className="absolute -top-6 right-2 w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                          {!nft.imgError ? (
+                            <img
+                              src={nft.imgUseFallback ? nft.imageFallback : nft.imagePrimary}
+                              alt={nft.title}
+                              referrerPolicy="no-referrer"
+                              onError={nft.onImgError}
+                              className="w-full h-full object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.05]"
+                            />
+                          ) : nft.id === 'free' ? (
+                            <Pickaxe className="w-12 h-12 text-orange-100 drop-shadow-md" />
+                          ) : (
+                            <Gem
+                              className={`w-12 h-12 drop-shadow-md ${
+                                nft.isLight ? 'text-sky-500' : 'text-white/90'
+                              }`}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] px-4 py-7 flex flex-col items-center justify-center text-center space-y-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400 font-mono-tabular">
+                        My NFT Cards (0)
+                      </span>
+                      <div className="w-11 h-11 rounded-2xl bg-orange-500/10 border border-orange-400/25 flex items-center justify-center text-orange-400">
+                        <Gem className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <p className="font-display text-sm font-semibold text-slate-200">
+                          No NFT Cards Owned Yet
+                        </p>
+                        <p className="text-xs text-slate-400 max-w-[240px] leading-relaxed">
+                          Claim your Free Starter NFT or activate a Boost NFT to see your cards here.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('medium');
+                          setActiveTab('nft');
+                        }}
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 bg-gradient-to-r from-[#EA580C] to-[#F97316] hover:from-[#DC4F09] hover:to-[#EA580C] text-white shadow-[0_6px_18px_-4px_rgba(234,88,12,0.5)] active:scale-[0.97] transition-all cursor-pointer"
+                      >
+                        <span>Explore NFT Cards</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
         </main>
 
         {/* 4. FIXED FLOATING ROUNDED BOTTOM NAVIGATION DOCK (Mining, Tasks, Referral, NFT) */}
@@ -3905,6 +4566,269 @@ function BuildMiningApp() {
                       )}
                     </div>
                   )
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 6. HALF-PAGE BOTTOM SHEET FOR BUILD WITHDRAWAL */}
+        {withdrawSheetOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Withdraw BUILD"
+            onClick={closeWithdrawSheet}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-t-[28px] overflow-hidden shadow-[0_-20px_60px_rgba(0,0,0,0.85)] animate-sheet-slide-up border-t border-white/15"
+            >
+              {/* Upper Blue Section: Matches Balance Card + Harmonious Twinkling Stars + Centered Logo */}
+              <div className="relative px-5 pt-3 pb-10 flex flex-col items-center justify-center overflow-hidden bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)]">
+                {/* Ambient Twinkling White Stars */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 text-white"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Top Drag Handle + Close Button */}
+                <div className="relative z-10 w-full flex items-center justify-center mb-2">
+                  <span aria-hidden="true" className="w-10 h-1 rounded-full bg-white/40" />
+                  <button
+                    type="button"
+                    onClick={closeWithdrawSheet}
+                    aria-label="Close withdraw sheet"
+                    className="absolute right-0 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] rounded-full bg-black/25 hover:bg-black/40 text-white flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Prominent Centered Transparent Logo */}
+                <div className="relative z-10 w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+                  {!profileWithdrawImgError ? (
+                    <img
+                      src={
+                        profileWithdrawImgUseFallback
+                          ? APP_IMAGES.profileWithdrawCard.fallback
+                          : APP_IMAGES.profileWithdrawCard.primary
+                      }
+                      alt="Withdraw BUILD Logo"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!profileWithdrawImgUseFallback) {
+                          setProfileWithdrawImgUseFallback(true);
+                        } else {
+                          setProfileWithdrawImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)] select-none"
+                    />
+                  ) : (
+                    <div className="w-24 h-24 rounded-[26px] bg-white/18 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[0_14px_32px_rgba(0,48,88,0.45)]">
+                      <Wallet className="w-11 h-11 text-white" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Lower App-Colored Rounded Section: TON Wallet Input, Amount Input & Withdraw Button */}
+              <div className="relative z-10 -mt-6 rounded-t-[26px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-5 pb-7 space-y-4">
+                <div className="text-center space-y-1">
+                  <h2 className="font-display text-xl font-bold text-white tracking-tight">
+                    Withdraw BUILD
+                  </h2>
+                  <p className="text-xs text-slate-400 font-mono-tabular">
+                    Available Balance:{' '}
+                    <span className="text-amber-400 font-semibold">
+                      {miningState.baseBalance.toLocaleString('en-US', {
+                        minimumFractionDigits: 4,
+                        maximumFractionDigits: 4,
+                      })}{' '}
+                      BUILD
+                    </span>
+                  </p>
+                </div>
+
+                {withdrawSuccess ? (
+                  <div className="space-y-4 pt-1">
+                    <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/30 p-4 text-center space-y-2">
+                      <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto" />
+                      <p className="font-display text-sm font-bold text-emerald-200">
+                        Withdrawal Request Submitted
+                      </p>
+                      <p className="text-xs text-slate-300 font-mono-tabular">
+                        {withdrawSuccess.amount.toFixed(4)} BUILD →{' '}
+                        {shortenTonAddress(withdrawSuccess.address)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={closeWithdrawSheet}
+                      className="w-full min-h-[52px] px-6 py-3 rounded-2xl font-display font-bold text-[15px] bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_24px_-4px_rgba(0,152,234,0.45)] active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleWithdrawSubmit} className="space-y-3.5">
+                    {/* TON Wallet Address Field */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="withdraw-ton-address"
+                          className="text-xs font-semibold text-slate-300"
+                        >
+                          TON Wallet Address
+                        </label>
+                        {userFriendlyAddress && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              setWithdrawTonAddress(userFriendlyAddress);
+                              setWithdrawError(null);
+                            }}
+                            className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
+                          >
+                            Use Connected
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="withdraw-ton-address"
+                        type="text"
+                        value={withdrawTonAddress}
+                        onChange={(e) => {
+                          setWithdrawTonAddress(e.target.value);
+                          setWithdrawError(null);
+                        }}
+                        placeholder="UQ... or EQ..."
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="w-full min-h-[48px] rounded-xl bg-[#0b1220] border border-white/[0.1] focus:border-sky-400/70 focus:outline-none px-3.5 py-2.5 text-xs font-mono-tabular text-white placeholder:text-slate-500 transition-colors"
+                      />
+                    </div>
+
+                    {/* BUILD Amount Field */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="withdraw-amount"
+                          className="text-xs font-semibold text-slate-300"
+                        >
+                          Amount
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            setWithdrawAmountInput(
+                              miningState.baseBalance > 0
+                                ? String(Number(miningState.baseBalance.toFixed(4)))
+                                : '0'
+                            );
+                            setWithdrawError(null);
+                          }}
+                          className="text-[11px] font-bold text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
+                        >
+                          MAX
+                        </button>
+                      </div>
+                      <div className="relative flex items-center">
+                        <input
+                          id="withdraw-amount"
+                          type="text"
+                          inputMode="decimal"
+                          value={withdrawAmountInput}
+                          onChange={(e) => {
+                            setWithdrawAmountInput(e.target.value);
+                            setWithdrawError(null);
+                          }}
+                          placeholder="0.0000"
+                          className="w-full min-h-[48px] rounded-xl bg-[#0b1220] border border-white/[0.1] focus:border-sky-400/70 focus:outline-none pl-3.5 pr-16 py-2.5 text-sm font-mono-tabular text-white placeholder:text-slate-500 transition-colors"
+                        />
+                        <span className="absolute right-3.5 text-xs font-bold text-amber-400 pointer-events-none">
+                          BUILD
+                        </span>
+                      </div>
+                    </div>
+
+                    {withdrawError && (
+                      <p className="text-xs text-amber-300 text-center font-medium">
+                        {withdrawError}
+                      </p>
+                    )}
+
+                    {/* Primary Withdraw Submit Button */}
+                    <button
+                      type="submit"
+                      disabled={withdrawSubmitting}
+                      className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        withdrawSubmitting
+                          ? 'bg-[#0088CC]/75 text-white cursor-wait'
+                          : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_24px_-4px_rgba(0,152,234,0.48),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
+                      }`}
+                    >
+                      {withdrawSubmitting ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                          <span>Processing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <ArrowUpRight className="w-5 h-5 shrink-0" />
+                          <span>Withdraw BUILD</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
                 )}
               </div>
             </div>

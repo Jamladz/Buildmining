@@ -151,7 +151,7 @@
         "type": {
           "type": "string",
           "description": "Category of the recorded activity.",
-          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase", "free_nft_claim", "referral_bonus"],
+          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase", "free_nft_claim", "referral_bonus", "withdraw_request"],
           "maxLength": 32
         },
         "amount": {
@@ -226,6 +226,42 @@
         "rewardAmount",
         "createdAt"
       ]
+    },
+    "WithdrawalRequest": {
+      "title": "Withdrawal Request",
+      "description": "Immutable append-only BUILD token withdrawal request submitted to a user-provided TON wallet address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent miner document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tonAddress": {
+          "type": "string",
+          "description": "Destination TON wallet address entered by the user.",
+          "minLength": 20,
+          "maxLength": 128
+        },
+        "amount": {
+          "type": "number",
+          "description": "Requested withdrawal amount in BUILD tokens."
+        },
+        "status": {
+          "type": "string",
+          "description": "Processing status of the withdrawal request.",
+          "enum": ["pending"],
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the withdrawal request was created."
+        }
+      },
+      "required": ["uid", "tonAddress", "amount", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -240,6 +276,12 @@
         "$ref": "#/entities/MinerActivity"
       },
       "description": "Owner-scoped append-only ledger of reward claims and NFT boost activations."
+    },
+    "/miners/{userId}/withdrawals/{withdrawalId}": {
+      "schema": {
+        "$ref": "#/entities/WithdrawalRequest"
+      },
+      "description": "Owner-scoped append-only ledger of BUILD withdrawal requests to TON wallets."
     },
     "/referrals/{inviteeUid}": {
       "schema": {

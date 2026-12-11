@@ -24,5 +24,6 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **TON Connect Manifest Icon** | `ton-icon.webp` | `.webp` (`256 × 256 px`, 1:1) |
 | **Referral Page Hero Logo** | `referral-logo.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **Referral +10 BUILD Emblem** | `referral-reward-badge.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
+| **Profile Balance & Withdraw Card Image** | `profile-withdraw-card.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 
 All paths are configured in [`src/config/images.ts`](../../src/config/images.ts).

@@ -24,6 +24,7 @@
  * 18. App TON Connect Icon:         /public/images/ton-icon.webp
  * 19. Referral Hero Logo:           /public/images/referral-logo.webp
  * 20. Referral +10 BUILD Emblem:    /public/images/referral-reward-badge.webp
+ * 21. Profile Withdraw Card Image:  /public/images/profile-withdraw-card.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -143,5 +144,11 @@ export const APP_IMAGES = {
     primary: '/images/referral-reward-badge.webp',
     fallback: '/src/assets/images/referral-reward-badge.webp',
     fileName: 'referral-reward-badge.webp',
+  },
+  /** Profile Page — Blue Balance & Withdraw Card + Half-Page Sheet Transparent Image */
+  profileWithdrawCard: {
+    primary: '/images/profile-withdraw-card.webp',
+    fallback: '/src/assets/images/profile-withdraw-card.webp',
+    fileName: 'profile-withdraw-card.webp',
   },
 } as const;

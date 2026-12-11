@@ -157,7 +157,8 @@ export type ActivityType =
   | 'website_task'
   | 'boost_purchase'
   | 'free_nft_claim'
-  | 'referral_bonus';
+  | 'referral_bonus'
+  | 'withdraw_request';
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -521,5 +522,32 @@ export async function fetchInvitedFriends(referrerTgId: string): Promise<CloudRe
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.includes('Missing or insufficient permissions')) return [];
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function createWithdrawalRequest(
+  uid: string,
+  payload: { tonAddress: string; amount: number }
+): Promise<void> {
+  if (quotaLimitReached) return;
+  const safeUid = sanitizeId(uid);
+  const withdrawalId = sanitizeId(`wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  const path = `miners/${safeUid}/withdrawals/${withdrawalId}`;
+  const ref = doc(db, 'miners', safeUid, 'withdrawals', withdrawalId);
+
+  try {
+    await setDoc(ref, {
+      uid: safeUid,
+      tonAddress: sanitizeString(payload.tonAddress, 128),
+      amount: clampNumber(payload.amount, 0.0001, 1000000000),
+      status: 'pending',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return;
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }

@@ -150,8 +150,11 @@ service cloud.firestore {
     function preservesImmortalFields() {
       return incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        incoming().baseBalance >= existing().baseBalance;
+        incoming().updatedAt == request.time;
+    }
+
+    function preservesNonDecreasingBalance() {
+      return incoming().baseBalance >= existing().baseBalance;
     }
 
     function preservesTerminalStates() {
@@ -299,6 +302,15 @@ service cloud.firestore {
       incoming().baseBalance == existing().baseBalance + 10;
     }
 
+    function isWithdrawBalanceAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'baseBalance',
+        'updatedAt'
+      ]) &&
+      incoming().baseBalance >= 0 &&
+      incoming().baseBalance < existing().baseBalance;
+    }
+
     function isProfileMetaAction() {
       return incoming().diff(existing()).affectedKeys().hasOnly([
         'telegramUsername',
@@ -323,13 +335,33 @@ service cloud.firestore {
           data.type == 'website_task' ||
           data.type == 'boost_purchase' ||
           data.type == 'free_nft_claim' ||
-          data.type == 'referral_bonus') &&
+          data.type == 'referral_bonus' ||
+          data.type == 'withdraw_request') &&
         data.amount is number &&
         data.amount >= 0 &&
         data.amount <= 1000000 &&
         data.label is string &&
         data.label.size() >= 1 &&
         data.label.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // Validation Blueprint: WithdrawalRequest (append-only subcollection)
+    function isValidWithdrawalRequest(data, userId) {
+      return data.keys().hasAll(['uid', 'tonAddress', 'amount', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'tonAddress', 'amount', 'status', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        data.tonAddress is string &&
+        data.tonAddress.size() >= 20 &&
+        data.tonAddress.size() <= 128 &&
+        data.amount is number &&
+        data.amount > 0 &&
+        data.amount <= 1000000000 &&
+        data.status is string &&
+        data.status == 'pending' &&
         data.createdAt is timestamp &&
         data.createdAt == request.time;
     }
@@ -398,17 +430,20 @@ service cloud.firestore {
         isValidMinerProfile(incoming(), userId) &&
         preservesImmortalFields() &&
         preservesTerminalStates() && (
-          isStartMiningAction() ||
-          isClaimMiningAction() ||
-          isDailyCheckinAction() ||
-          isMarkTelegramTaskReadyAction() ||
-          isClaimTelegramTaskAction() ||
-          isMarkWebsiteTaskReadyAction() ||
-          isClaimWebsiteTaskAction() ||
-          isClaimFreeStarterNftAction() ||
-          isClaimReferralBonusAction() ||
-          isBoostPackAction() ||
-          isProfileMetaAction()
+          isWithdrawBalanceAction() ||
+          (preservesNonDecreasingBalance() && (
+            isStartMiningAction() ||
+            isClaimMiningAction() ||
+            isDailyCheckinAction() ||
+            isMarkTelegramTaskReadyAction() ||
+            isClaimTelegramTaskAction() ||
+            isMarkWebsiteTaskReadyAction() ||
+            isClaimWebsiteTaskAction() ||
+            isClaimFreeStarterNftAction() ||
+            isClaimReferralBonusAction() ||
+            isBoostPackAction() ||
+            isProfileMetaAction()
+          ))
         );
 
       // 6. Subcollection Rules: /miners/{userId}/activity/{activityId} (Master Gate)
@@ -430,6 +465,31 @@ service cloud.firestore {
           isValidId(activityId) &&
           isVerifiedOwner(userId) &&
           isValidMinerActivity(incoming(), userId) &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+
+      // Subcollection Rules: /miners/{userId}/withdrawals/{withdrawalId} (Master Gate)
+      match /withdrawals/{withdrawalId} {
+        allow get: if isValidId(userId) &&
+          isValidId(withdrawalId) &&
+          isVerifiedOwner(userId) &&
+          existing().uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow list: if isValidId(userId) &&
+          isVerifiedOwner(userId) &&
+          existing().uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(withdrawalId) &&
+          isVerifiedOwner(userId) &&
+          isValidWithdrawalRequest(incoming(), userId) &&
           exists(/databases/$(database)/documents/miners/$(userId)) &&
           get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
 
