@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "deploy:cloudflare": "npm run build && npx wrangler pages deploy dist --project-name build-mining",
+    "deploy:cloudflare": "npm run build && npx wrangler deploy",
     "deploy:firebase": "npm run build && npx firebase deploy"
   },
   "dependencies": {
