@@ -32,7 +32,7 @@ import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 
 type MainTab = 'mining' | 'tasks' | 'referral' | 'nft';
 
-type BoostPackId = 1 | 2 | 3;
+type BoostPackId = 1 | 2 | 3 | 4;
 
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const MINING_REWARD_PER_24H = 120; // Base 120 BUILD per 24 hours
@@ -57,6 +57,11 @@ const NFT_BOOST_PACK_CONFIG: Record<
     amountNanoton: '5000000000', // 5 TON
     storageKey: 'build_mining_nft_boost_pack_3_v1',
     bonusPer24h: 480,
+  },
+  4: {
+    amountNanoton: '6000000000', // 6 TON
+    storageKey: 'build_mining_nft_boost_pack_4_v1',
+    bonusPer24h: 600,
   },
 };
 
@@ -157,6 +162,8 @@ function BuildMiningApp() {
   const [boostPack2ImgUseFallback, setBoostPack2ImgUseFallback] = useState(false);
   const [boostPack3ImgError, setBoostPack3ImgError] = useState(false);
   const [boostPack3ImgUseFallback, setBoostPack3ImgUseFallback] = useState(false);
+  const [boostPack4ImgError, setBoostPack4ImgError] = useState(false);
+  const [boostPack4ImgUseFallback, setBoostPack4ImgUseFallback] = useState(false);
   const [activeBoostPacks, setActiveBoostPacks] = useState<Record<BoostPackId, boolean>>(() => {
     const readFlag = (key: string) => {
       try {
@@ -169,6 +176,7 @@ function BuildMiningApp() {
       1: readFlag(NFT_BOOST_PACK_CONFIG[1].storageKey),
       2: readFlag(NFT_BOOST_PACK_CONFIG[2].storageKey),
       3: readFlag(NFT_BOOST_PACK_CONFIG[3].storageKey),
+      4: readFlag(NFT_BOOST_PACK_CONFIG[4].storageKey),
     };
   });
   const [payingPackId, setPayingPackId] = useState<BoostPackId | null>(null);
@@ -243,7 +251,8 @@ function BuildMiningApp() {
     MINING_REWARD_PER_24H +
     (activeBoostPacks[1] ? NFT_BOOST_PACK_CONFIG[1].bonusPer24h : 0) +
     (activeBoostPacks[2] ? NFT_BOOST_PACK_CONFIG[2].bonusPer24h : 0) +
-    (activeBoostPacks[3] ? NFT_BOOST_PACK_CONFIG[3].bonusPer24h : 0);
+    (activeBoostPacks[3] ? NFT_BOOST_PACK_CONFIG[3].bonusPer24h : 0) +
+    (activeBoostPacks[4] ? NFT_BOOST_PACK_CONFIG[4].bonusPer24h : 0);
 
   // Calculate mining progress, remaining time, and live accumulated balance
   const miningMetrics = useMemo(() => {
@@ -1365,13 +1374,177 @@ function BuildMiningApp() {
                 </div>
               </div>
 
-              {/* Cards 4, 5: Empty cards ready for upcoming instructions */}
-              {[4, 5].map((cardNum) => (
+              {/* Card 4: Silver Mining Boost Package — Harmonious Twinkling Silver Stars + Auto 6 TON Payment + Top-Breakout Transparent Image */}
+              <div className="group relative overflow-visible w-full mt-6 min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)] border border-slate-200/55 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(148,163,184,0.42),inset_0_1px_1px_rgba(255,255,255,0.65)]">
+                {/* Animated Harmonious Silver Stars Background Layer */}
                 <div
-                  key={cardNum}
-                  className="w-full min-h-[124px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-4"
-                />
-              ))}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-white/20 blur-2xl" />
+                  <div className="absolute -bottom-10 right-12 w-36 h-36 rounded-full bg-slate-200/25 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-2.5 left-4 w-3.5 h-3.5 text-slate-100 drop-shadow-[0_0_7px_rgba(226,232,240,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-4 left-[42%] w-4 h-4 text-white drop-shadow-[0_0_8px_rgba(241,245,249,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-3.5 left-[48%] w-3.5 h-3.5 text-slate-200 drop-shadow-[0_0_6px_rgba(226,232,240,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-3 right-[35%] w-5 h-5 text-white drop-shadow-[0_0_9px_rgba(248,250,252,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-slate-100 drop-shadow-[0_0_7px_rgba(226,232,240,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 left-[27%] w-3 h-3 text-slate-200 drop-shadow-[0_0_6px_rgba(241,245,249,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/90"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-2.5 right-3.5 w-4 h-4 text-slate-100 drop-shadow-[0_0_7px_rgba(241,245,249,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-3 right-4 w-3.5 h-3.5 text-white drop-shadow-[0_0_6px_rgba(226,232,240,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Left Content: Package Title + Speed Boost Subtitle + Auto 6 TON Pay Button */}
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                      Silver Mining Boost
+                    </h3>
+                    <p className="text-xs text-slate-100/95 font-medium mt-0.5">
+                      6x Mining Speed · +600 BUILD / 24h
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleBuyBoostPack(4)}
+                      disabled={activeBoostPacks[4] || payingPackId !== null}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        activeBoostPacks[4]
+                          ? 'bg-emerald-950/45 text-emerald-100 border border-emerald-200/45 cursor-default'
+                          : payingPackId === 4
+                          ? 'bg-slate-900/90 text-slate-200 cursor-wait'
+                          : 'bg-slate-950 hover:bg-slate-900 text-slate-100 border border-slate-200/35 shadow-[0_6px_16px_rgba(0,0,0,0.28)] active:scale-[0.97] cursor-pointer'
+                      }`}
+                    >
+                      {activeBoostPacks[4] ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+                          <span>Package Activated</span>
+                        </>
+                      ) : payingPackId === 4 ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>Confirming...</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg
+                            className="w-3.5 h-3.5 shrink-0 text-slate-200"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M12 4V21.2"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <span className="font-mono-tabular">6 TON</span>
+                        </>
+                      )}
+                    </button>
+
+                    {packErrors[4] && (
+                      <span className="text-[11px] text-white font-medium drop-shadow-sm">
+                        {packErrors[4]}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Side: Larger Unframed Transparent Image breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                  {!boostPack4ImgError ? (
+                    <img
+                      src={
+                        boostPack4ImgUseFallback
+                          ? APP_IMAGES.nftBoostPack4.fallback
+                          : APP_IMAGES.nftBoostPack4.primary
+                      }
+                      alt="Silver Mining Boost Package"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!boostPack4ImgUseFallback) {
+                          setBoostPack4ImgUseFallback(true);
+                        } else {
+                          setBoostPack4ImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.42)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <Gem className="w-16 h-16 text-slate-100 drop-shadow-[0_8px_18px_rgba(226,232,240,0.45)]" />
+                  )}
+                </div>
+              </div>
+
+              {/* Card 5: Empty card ready for upcoming instructions */}
+              <div className="w-full min-h-[124px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-4" />
             </section>
           )}
         </main>

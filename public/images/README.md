@@ -12,6 +12,7 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **NFT Card 1 (Mining Boost Package)** | `nft-boost-pack-1.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 2 (Frost Boost Package)** | `nft-boost-pack-2.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 3 (Gold Boost Package)** | `nft-boost-pack-3.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
+| **NFT Card 4 (Silver Boost Package)** | `nft-boost-pack-4.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **Top Action Icon 1** | `top-icon-1.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **Top Action Icon 2** | `top-icon-2.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **TON Connect Manifest Icon** | `ton-icon.webp` | `.webp` (`256 × 256 px`, 1:1) |
