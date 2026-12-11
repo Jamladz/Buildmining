@@ -27,22 +27,95 @@ import {
   Crown,
   X,
   CalendarCheck2,
+  Globe,
 } from 'lucide-react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
 import type { TelegramWebAppUser } from './types/telegram';
 import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
+import {
+  auth,
+  ensureMinerProfile,
+  recordMinerActivity,
+  updateMinerFields,
+} from './lib/firebase';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 type MainTab = 'mining' | 'tasks' | 'referral' | 'nft';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
 
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
-const MINING_REWARD_PER_24H = 120; // Base 120 BUILD per 24 hours
-const STORAGE_KEY_MINING = 'build_mining_state_v1';
+const MINING_REWARD_PER_24H = 10; // Base free plan: 10 BUILD per 24 hours
+const INITIAL_USER_BALANCE = 0; // Every new user starts at 0 BUILD
+const STORAGE_KEY_MINING = 'build_mining_state_v2';
+const LEGACY_STORAGE_KEY_MINING = 'build_mining_state_v1';
 const DAILY_CHECKIN_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
-const DAILY_CHECKIN_REWARD = 50; // +50 BUILD daily check-in reward
+const DAILY_CHECKIN_REWARD = 1; // +1 BUILD daily check-in reward
 const STORAGE_KEY_DAILY_CHECKIN = 'build_mining_daily_checkin_v1';
+const STORAGE_KEY_TELEGRAM_TASKS = 'build_mining_telegram_tasks_v1';
+const STORAGE_KEY_WEBSITE_TASKS = 'build_mining_website_tasks_v1';
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
+
+type TelegramTaskId = 'join_buildmining' | 'join_builders';
+type WebsiteTaskId = 'visit_dedust' | 'visit_stonfi';
+type TelegramTaskStatus = 'idle' | 'ready_to_claim' | 'claimed';
+
+interface TelegramChannelTask {
+  id: TelegramTaskId;
+  title: string;
+  handle: string;
+  url: string;
+  reward: number;
+}
+
+interface WebsiteVisitTask {
+  id: WebsiteTaskId;
+  title: string;
+  domain: string;
+  url: string;
+  reward: number;
+  imagePrimary: string;
+  imageFallback: string;
+}
+
+const TELEGRAM_CHANNEL_TASKS: TelegramChannelTask[] = [
+  {
+    id: 'join_buildmining',
+    title: 'Join Build Mining Channel',
+    handle: '@buildmining',
+    url: 'https://t.me/buildmining',
+    reward: 7,
+  },
+  {
+    id: 'join_builders',
+    title: 'Join Builders Channel',
+    handle: '@builders',
+    url: 'https://t.me/builders',
+    reward: 7,
+  },
+];
+
+const WEBSITE_VISIT_TASKS: WebsiteVisitTask[] = [
+  {
+    id: 'visit_dedust',
+    title: 'Visit DeDust Swap',
+    domain: 'dedust.io',
+    url: 'https://dedust.io/swap/BUILD/GRAM?amount=1000000000',
+    reward: 2,
+    imagePrimary: APP_IMAGES.taskDedust.primary,
+    imageFallback: APP_IMAGES.taskDedust.fallback,
+  },
+  {
+    id: 'visit_stonfi',
+    title: 'Visit STON.fi Swap',
+    domain: 'app.ston.fi',
+    url: 'https://app.ston.fi/swap?chartVisible=false&tt=GRAM&ft=BUILD&fa=%2210%22',
+    reward: 2,
+    imagePrimary: APP_IMAGES.taskStonfi.primary,
+    imageFallback: APP_IMAGES.taskStonfi.fallback,
+  },
+];
 
 interface BoostPackMeta {
   amountNanoton: string;
@@ -65,11 +138,11 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     amountNanoton: '1000000000', // 1 TON
     priceTon: 1,
     storageKey: 'build_mining_nft_boost_pack_1_v1',
-    bonusPer24h: 120,
+    bonusPer24h: 10,
     title: 'Mining Boost Package',
     speedLabel: '2x',
     description:
-      'Doubles your daily BUILD cloud mining output permanently with automatic TON activation.',
+      'Adds +10 BUILD every 24 hours (2x base mining speed) permanently with automatic TON activation.',
     headerGradientClass:
       'bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)]',
     isLightHeader: false,
@@ -82,11 +155,11 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     amountNanoton: '2000000000', // 2 TON
     priceTon: 2,
     storageKey: 'build_mining_nft_boost_pack_2_v1',
-    bonusPer24h: 240,
+    bonusPer24h: 20,
     title: 'Pro Mining Boost',
     speedLabel: '3x',
     description:
-      'Adds +240 BUILD every 24-hour cycle permanently with instant TON confirmation.',
+      'Adds +20 BUILD every 24-hour cycle (3x base mining speed) permanently with instant TON confirmation.',
     headerGradientClass:
       'bg-[linear-gradient(135deg,#FFFFFF_0%,#F4F7FB_52%,#E5EFFA_100%)]',
     isLightHeader: true,
@@ -99,11 +172,11 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     amountNanoton: '5000000000', // 5 TON
     priceTon: 5,
     storageKey: 'build_mining_nft_boost_pack_3_v1',
-    bonusPer24h: 480,
+    bonusPer24h: 40,
     title: 'Gold Mining Boost',
     speedLabel: '5x',
     description:
-      'Unlocks +480 BUILD per 24 hours permanently and stacks with all other active boosts.',
+      'Unlocks +40 BUILD per 24 hours (5x base mining speed) permanently and stacks with all other active boosts.',
     headerGradientClass:
       'bg-[linear-gradient(135deg,#8F5B08_0%,#D49514_48%,#F5C84B_100%)]',
     isLightHeader: false,
@@ -116,11 +189,11 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     amountNanoton: '6000000000', // 6 TON
     priceTon: 6,
     storageKey: 'build_mining_nft_boost_pack_4_v1',
-    bonusPer24h: 600,
+    bonusPer24h: 50,
     title: 'Silver Mining Boost',
     speedLabel: '6x',
     description:
-      'Boosts daily cloud mining yield by +600 BUILD permanently upon TON confirmation.',
+      'Boosts daily cloud mining yield by +50 BUILD (6x base mining speed) permanently upon TON confirmation.',
     headerGradientClass:
       'bg-[linear-gradient(135deg,#525B69_0%,#8A95A5_46%,#D3DCE6_100%)]',
     isLightHeader: false,
@@ -133,11 +206,11 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     amountNanoton: '8000000000', // 8 TON
     priceTon: 8,
     storageKey: 'build_mining_nft_boost_pack_5_v1',
-    bonusPer24h: 840,
+    bonusPer24h: 70,
     title: 'Bronze Mining Boost',
     speedLabel: '8x',
     description:
-      'Maximum +840 BUILD daily mining boost activated permanently via automatic TON payment.',
+      'Maximum +70 BUILD daily mining boost (8x base mining speed) activated permanently via automatic TON payment.',
     headerGradientClass:
       'bg-[linear-gradient(135deg,#4E2A14_0%,#7C4422_48%,#B87344_100%)]',
     isLightHeader: false,
@@ -242,6 +315,14 @@ function BuildMiningApp() {
   const [topIcon2UseFallback, setTopIcon2UseFallback] = useState(false);
   const [dailyCheckinIconError, setDailyCheckinIconError] = useState(false);
   const [dailyCheckinIconUseFallback, setDailyCheckinIconUseFallback] = useState(false);
+  const [telegramTaskIconError, setTelegramTaskIconError] = useState(false);
+  const [telegramTaskIconUseFallback, setTelegramTaskIconUseFallback] = useState(false);
+  const [websiteTaskIconErrors, setWebsiteTaskIconErrors] = useState<
+    Record<WebsiteTaskId, boolean>
+  >({ visit_dedust: false, visit_stonfi: false });
+  const [websiteTaskIconFallbacks, setWebsiteTaskIconFallbacks] = useState<
+    Record<WebsiteTaskId, boolean>
+  >({ visit_dedust: false, visit_stonfi: false });
   const [logoError, setLogoError] = useState(false);
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
   const [nftImgError, setNftImgError] = useState(false);
@@ -286,14 +367,24 @@ function BuildMiningApp() {
   const userFriendlyAddress = useTonAddress();
   const wallet = useTonWallet();
 
-  // Persisted 24h mining state
+  // Firebase Auth & Firestore cloud sync state
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [cloudProfileReady, setCloudProfileReady] = useState(false);
+  const lastSyncedMetaRef = useRef<string>('');
+
+  // Persisted 24h mining state (always starts at 0 BUILD for new users)
   const [miningState, setMiningState] = useState<MiningPersistedState>(() => {
     try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY_MINING);
       const saved = localStorage.getItem(STORAGE_KEY_MINING);
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
-          baseBalance: typeof parsed.baseBalance === 'number' ? parsed.baseBalance : 250.0,
+          baseBalance:
+            typeof parsed.baseBalance === 'number' && parsed.baseBalance >= 0
+              ? parsed.baseBalance
+              : INITIAL_USER_BALANCE,
           miningStartTime: typeof parsed.miningStartTime === 'number' ? parsed.miningStartTime : null,
         };
       }
@@ -301,7 +392,7 @@ function BuildMiningApp() {
       // ignore storage errors
     }
     return {
-      baseBalance: 250.0,
+      baseBalance: INITIAL_USER_BALANCE,
       miningStartTime: null,
     };
   });
@@ -326,6 +417,62 @@ function BuildMiningApp() {
     };
   });
 
+  // Persisted Telegram channel join tasks state
+  const [telegramTaskStatuses, setTelegramTaskStatuses] = useState<
+    Record<TelegramTaskId, TelegramTaskStatus>
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_TELEGRAM_TASKS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          join_buildmining:
+            parsed.join_buildmining === 'claimed' || parsed.join_buildmining === 'ready_to_claim'
+              ? parsed.join_buildmining
+              : 'idle',
+          join_builders:
+            parsed.join_builders === 'claimed' || parsed.join_builders === 'ready_to_claim'
+              ? parsed.join_builders
+              : 'idle',
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      join_buildmining: 'idle',
+      join_builders: 'idle',
+    };
+  });
+
+  // Persisted website visit tasks state
+  const [websiteTaskStatuses, setWebsiteTaskStatuses] = useState<
+    Record<WebsiteTaskId, TelegramTaskStatus>
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_WEBSITE_TASKS);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          visit_dedust:
+            parsed.visit_dedust === 'claimed' || parsed.visit_dedust === 'ready_to_claim'
+              ? parsed.visit_dedust
+              : 'idle',
+          visit_stonfi:
+            parsed.visit_stonfi === 'claimed' || parsed.visit_stonfi === 'ready_to_claim'
+              ? parsed.visit_stonfi
+              : 'idle',
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      visit_dedust: 'idle',
+      visit_stonfi: 'idle',
+    };
+  });
+
   const [now, setNow] = useState<number>(() => Date.now());
 
   // Initialize Official Telegram WebApp SDK and read live Telegram User profile
@@ -346,6 +493,92 @@ function BuildMiningApp() {
     }
   }, []);
 
+  // Subscribe to Firebase Auth readiness gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Hydrate Firestore miner profile once on sign-in (single quota-efficient getDoc read)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    setCloudProfileReady(false);
+    if (!authReady || !uid) return;
+
+    let cancelled = false;
+
+    const startSync = async () => {
+      try {
+        const tgHandle = tgUser?.username
+          ? `@${tgUser.username}`
+          : tgUser?.first_name || '';
+        const initialProfile = await ensureMinerProfile(uid, tgHandle, userFriendlyAddress || '');
+        if (cancelled || !initialProfile) return;
+
+        // Seed metadata fingerprint from cloud doc so we skip no-op writes on mount
+        lastSyncedMetaRef.current = `${uid}|${initialProfile.telegramUsername}|${initialProfile.tonWallet}`;
+
+        setMiningState({
+          baseBalance: initialProfile.baseBalance,
+          miningStartTime:
+            initialProfile.miningStartTime > 0 ? initialProfile.miningStartTime : null,
+        });
+        setDailyCheckinState({
+          lastClaimTime:
+            initialProfile.dailyCheckinLastClaim > 0
+              ? initialProfile.dailyCheckinLastClaim
+              : null,
+          streak: initialProfile.dailyCheckinStreak,
+        });
+        setTelegramTaskStatuses({
+          join_buildmining: initialProfile.taskJoinBuildmining,
+          join_builders: initialProfile.taskJoinBuilders,
+        });
+        setWebsiteTaskStatuses({
+          visit_dedust: initialProfile.taskVisitDedust,
+          visit_stonfi: initialProfile.taskVisitStonfi,
+        });
+        setActiveBoostPacks({
+          1: initialProfile.boostPack1,
+          2: initialProfile.boostPack2,
+          3: initialProfile.boostPack3,
+          4: initialProfile.boostPack4,
+          5: initialProfile.boostPack5,
+        });
+        setCloudProfileReady(true);
+      } catch {
+        // errors are logged by handleFirestoreError
+      }
+    };
+
+    void startSync();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, firebaseUser?.uid]);
+
+  // Sync non-sensitive profile metadata (Telegram handle & TON wallet) ONLY after cloud doc exists and values actually change
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!authReady || !uid || !cloudProfileReady) return;
+    const tgHandle = tgUser?.username ? `@${tgUser.username}` : '';
+    const tonAddr = userFriendlyAddress || '';
+    const fingerprint = `${uid}|${tgHandle}|${tonAddr}`;
+    if (lastSyncedMetaRef.current === fingerprint) return;
+    lastSyncedMetaRef.current = fingerprint;
+
+    void updateMinerFields(uid, {
+      telegramUsername: tgHandle,
+      tonWallet: tonAddr,
+    }).catch(() => {
+      // handled cleanly by handleFirestoreError logging
+    });
+  }, [authReady, cloudProfileReady, firebaseUser?.uid, tgUser?.username, userFriendlyAddress]);
+
   // Save mining state to localStorage
   useEffect(() => {
     try {
@@ -363,6 +596,24 @@ function BuildMiningApp() {
       // ignore storage errors
     }
   }, [dailyCheckinState]);
+
+  // Save Telegram channel tasks state to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_TELEGRAM_TASKS, JSON.stringify(telegramTaskStatuses));
+    } catch {
+      // ignore storage errors
+    }
+  }, [telegramTaskStatuses]);
+
+  // Save website visit tasks state to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_WEBSITE_TASKS, JSON.stringify(websiteTaskStatuses));
+    } catch {
+      // ignore storage errors
+    }
+  }, [websiteTaskStatuses]);
 
   // Real-time ticker for 24-hour mining countdown and live balance accumulation
   useEffect(() => {
@@ -425,6 +676,7 @@ function BuildMiningApp() {
   const handleMiningAction = () => {
     triggerHaptic('heavy');
     const currentTime = Date.now();
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
 
     if (!miningState.miningStartTime) {
       // Start a new 24-hour mining cycle
@@ -433,13 +685,27 @@ function BuildMiningApp() {
         miningStartTime: currentTime,
       }));
       setNow(currentTime);
+      if (uid) {
+        void updateMinerFields(uid, { miningStartTime: currentTime }).catch(() => {});
+      }
     } else if (miningMetrics.isCompleted) {
       // Claim completed 24-hour reward and immediately start the next 24-hour cycle
-      setMiningState((prev) => ({
-        baseBalance: Number((prev.baseBalance + effectiveRewardPer24h).toFixed(4)),
+      const nextBalance = Number((miningState.baseBalance + effectiveRewardPer24h).toFixed(4));
+      setMiningState({
+        baseBalance: nextBalance,
         miningStartTime: currentTime,
-      }));
+      });
       setNow(currentTime);
+      if (uid) {
+        void updateMinerFields(uid, {
+          baseBalance: nextBalance,
+          miningStartTime: currentTime,
+        })
+          .then(() =>
+            recordMinerActivity(uid, 'mining_claim', effectiveRewardPer24h, '24h Mining Reward')
+          )
+          .catch(() => {});
+      }
     }
   };
 
@@ -465,22 +731,135 @@ function BuildMiningApp() {
     if (!dailyCheckinMetrics.canClaim) return;
     triggerHaptic('heavy');
     const currentTime = Date.now();
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    const nextBalance = Number((miningState.baseBalance + DAILY_CHECKIN_REWARD).toFixed(4));
+    const withinStreakWindow =
+      dailyCheckinState.lastClaimTime !== null &&
+      currentTime - dailyCheckinState.lastClaimTime <= DAILY_CHECKIN_COOLDOWN_MS * 2;
+    const nextStreak = withinStreakWindow ? dailyCheckinState.streak + 1 : 1;
 
     setMiningState((prev) => ({
       ...prev,
-      baseBalance: Number((prev.baseBalance + DAILY_CHECKIN_REWARD).toFixed(4)),
+      baseBalance: nextBalance,
     }));
 
-    setDailyCheckinState((prev) => {
-      const withinStreakWindow =
-        prev.lastClaimTime !== null &&
-        currentTime - prev.lastClaimTime <= DAILY_CHECKIN_COOLDOWN_MS * 2;
-      return {
-        lastClaimTime: currentTime,
-        streak: withinStreakWindow ? prev.streak + 1 : 1,
-      };
+    setDailyCheckinState({
+      lastClaimTime: currentTime,
+      streak: nextStreak,
     });
     setNow(currentTime);
+
+    if (uid) {
+      void updateMinerFields(uid, {
+        baseBalance: nextBalance,
+        dailyCheckinLastClaim: currentTime,
+        dailyCheckinStreak: nextStreak,
+      })
+        .then(() =>
+          recordMinerActivity(uid, 'daily_checkin', DAILY_CHECKIN_REWARD, `Daily Check-in Day ${nextStreak}`)
+        )
+        .catch(() => {});
+    }
+  };
+
+  const handleJoinTelegramTask = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    task: TelegramChannelTask
+  ) => {
+    triggerHaptic('light');
+    const webApp = window.Telegram?.WebApp;
+    if (webApp?.openTelegramLink) {
+      event.preventDefault();
+      try {
+        webApp.openTelegramLink(task.url);
+      } catch {
+        // fallback ignored
+      }
+    }
+    if (telegramTaskStatuses[task.id] === 'idle') {
+      setTelegramTaskStatuses((prev) => ({ ...prev, [task.id]: 'ready_to_claim' }));
+      const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+      if (uid) {
+        const field = task.id === 'join_buildmining' ? 'taskJoinBuildmining' : 'taskJoinBuilders';
+        void updateMinerFields(uid, { [field]: 'ready_to_claim' }).catch(() => {});
+      }
+    }
+  };
+
+  const handleClaimTelegramTask = (task: TelegramChannelTask) => {
+    if (telegramTaskStatuses[task.id] !== 'ready_to_claim') return;
+    triggerHaptic('heavy');
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    const nextBalance = Number((miningState.baseBalance + task.reward).toFixed(4));
+
+    setMiningState((prev) => ({
+      ...prev,
+      baseBalance: nextBalance,
+    }));
+    setTelegramTaskStatuses((prev) => ({
+      ...prev,
+      [task.id]: 'claimed',
+    }));
+
+    if (uid) {
+      const field = task.id === 'join_buildmining' ? 'taskJoinBuildmining' : 'taskJoinBuilders';
+      void updateMinerFields(uid, {
+        baseBalance: nextBalance,
+        [field]: 'claimed',
+      })
+        .then(() => recordMinerActivity(uid, 'telegram_task', task.reward, task.title))
+        .catch(() => {});
+    }
+  };
+
+  const handleVisitWebsiteTask = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    task: WebsiteVisitTask
+  ) => {
+    triggerHaptic('light');
+    const webApp = window.Telegram?.WebApp;
+    if (webApp?.openLink) {
+      event.preventDefault();
+      try {
+        webApp.openLink(task.url);
+      } catch {
+        // fallback ignored
+      }
+    }
+    if (websiteTaskStatuses[task.id] === 'idle') {
+      setWebsiteTaskStatuses((prev) => ({ ...prev, [task.id]: 'ready_to_claim' }));
+      const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+      if (uid) {
+        const field = task.id === 'visit_dedust' ? 'taskVisitDedust' : 'taskVisitStonfi';
+        void updateMinerFields(uid, { [field]: 'ready_to_claim' }).catch(() => {});
+      }
+    }
+  };
+
+  const handleClaimWebsiteTask = (task: WebsiteVisitTask) => {
+    if (websiteTaskStatuses[task.id] !== 'ready_to_claim') return;
+    triggerHaptic('heavy');
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    const nextBalance = Number((miningState.baseBalance + task.reward).toFixed(4));
+
+    setMiningState((prev) => ({
+      ...prev,
+      baseBalance: nextBalance,
+    }));
+    setWebsiteTaskStatuses((prev) => ({
+      ...prev,
+      [task.id]: 'claimed',
+    }));
+
+    if (uid) {
+      const field = task.id === 'visit_dedust' ? 'taskVisitDedust' : 'taskVisitStonfi';
+      void updateMinerFields(uid, {
+        baseBalance: nextBalance,
+        [field]: 'claimed',
+      })
+        .then(() => recordMinerActivity(uid, 'website_task', task.reward, task.title))
+        .catch(() => {});
+    }
   };
 
   const handleWalletButtonClick = async () => {
@@ -500,7 +879,7 @@ function BuildMiningApp() {
       setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
       setPayingPackId(packId);
 
-      const { amountNanoton, storageKey } = NFT_BOOST_PACK_CONFIG[packId];
+      const { amountNanoton, storageKey, priceTon, title } = NFT_BOOST_PACK_CONFIG[packId];
 
       try {
         const transaction = {
@@ -520,6 +899,19 @@ function BuildMiningApp() {
         } catch {
           // ignore storage errors
         }
+
+        const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+        if (uid) {
+          const packField = `boostPack${packId}` as
+            | 'boostPack1'
+            | 'boostPack2'
+            | 'boostPack3'
+            | 'boostPack4'
+            | 'boostPack5';
+          void updateMinerFields(uid, { [packField]: true })
+            .then(() => recordMinerActivity(uid, 'boost_purchase', priceTon, title))
+            .catch(() => {});
+        }
       } catch {
         setPackErrors((prev) => ({
           ...prev,
@@ -529,7 +921,7 @@ function BuildMiningApp() {
         setPayingPackId(null);
       }
     },
-    [activeBoostPacks, payingPackId, tonConnectUI]
+    [activeBoostPacks, payingPackId, tonConnectUI, cloudProfileReady, firebaseUser?.uid]
   );
 
   const handleBuyBoostPack = async (packId: BoostPackId) => {
@@ -701,10 +1093,10 @@ function BuildMiningApp() {
                 )}
               </div>
               <div className="flex flex-col items-start overflow-hidden">
-                <span className="text-[13px] font-semibold text-white font-mono-tabular truncate max-w-[170px] leading-tight">
+                <span className="text-[13px] font-semibold text-white font-mono-tabular truncate max-w-[175px] leading-tight">
                   {officialUsername}
                 </span>
-                <span className="text-[11px] text-slate-400 truncate max-w-[170px] leading-tight mt-0.5">
+                <span className="text-[11px] text-slate-400 truncate max-w-[175px] leading-tight mt-0.5">
                   {tgUser && (tgUser.first_name || tgUser.last_name)
                     ? [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ')
                     : 'Telegram Miner'}
@@ -1179,6 +1571,183 @@ function BuildMiningApp() {
                   )}
                 </button>
               </div>
+
+              {/* Frameless Join Telegram Channel Task Rows */}
+              {TELEGRAM_CHANNEL_TASKS.map((task) => {
+                const status = telegramTaskStatuses[task.id];
+                return (
+                  <div
+                    key={task.id}
+                    className="w-full py-3.5 border-b border-white/[0.07] flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      {/* Frameless Custom Telegram Icon */}
+                      <div className="w-11 h-11 flex items-center justify-center shrink-0">
+                        {!telegramTaskIconError ? (
+                          <img
+                            src={
+                              telegramTaskIconUseFallback
+                                ? APP_IMAGES.taskTelegram.fallback
+                                : APP_IMAGES.taskTelegram.primary
+                            }
+                            alt={task.title}
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              if (!telegramTaskIconUseFallback) {
+                                setTelegramTaskIconUseFallback(true);
+                              } else {
+                                setTelegramTaskIconError(true);
+                              }
+                            }}
+                            className="w-11 h-11 object-contain select-none"
+                          />
+                        ) : (
+                          <svg
+                            className="w-8 h-8 text-[#29B6F6]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
+                            <path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z" />
+                          </svg>
+                        )}
+                      </div>
+
+                      {/* Task Title, Reward & Channel Handle */}
+                      <div className="min-w-0 flex-1 text-left">
+                        <h2 className="font-display text-[15px] font-semibold text-white truncate leading-snug">
+                          {task.title}
+                        </h2>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 font-mono-tabular">
+                          <span className="font-semibold text-amber-400">
+                            +{task.reward} BUILD
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{task.handle}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action Control: Join -> Claim -> Done */}
+                    {status === 'idle' ? (
+                      <a
+                        href={task.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => handleJoinTelegramTask(e, task)}
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_6px_16px_-4px_rgba(0,152,234,0.45)] active:scale-[0.97] transition-all duration-150 whitespace-nowrap shrink-0"
+                      >
+                        <span>Join</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+                    ) : status === 'ready_to_claim' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleClaimTelegramTask(task)}
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 shadow-[0_6px_16px_-4px_rgba(245,158,11,0.45)] active:scale-[0.97] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>Claim</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-emerald-500/15 text-emerald-300 cursor-default whitespace-nowrap shrink-0"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Done</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Frameless Website Visit Task Rows (DeDust & STON.fi) */}
+              {WEBSITE_VISIT_TASKS.map((task) => {
+                const status = websiteTaskStatuses[task.id];
+                const hasIconError = websiteTaskIconErrors[task.id];
+                const useIconFallback = websiteTaskIconFallbacks[task.id];
+                return (
+                  <div
+                    key={task.id}
+                    className="w-full py-3.5 border-b border-white/[0.07] flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                      {/* Frameless Custom Website Icon */}
+                      <div className="w-11 h-11 flex items-center justify-center shrink-0">
+                        {!hasIconError ? (
+                          <img
+                            src={useIconFallback ? task.imageFallback : task.imagePrimary}
+                            alt={task.title}
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              if (!useIconFallback) {
+                                setWebsiteTaskIconFallbacks((prev) => ({
+                                  ...prev,
+                                  [task.id]: true,
+                                }));
+                              } else {
+                                setWebsiteTaskIconErrors((prev) => ({
+                                  ...prev,
+                                  [task.id]: true,
+                                }));
+                              }
+                            }}
+                            className="w-11 h-11 object-contain select-none"
+                          />
+                        ) : (
+                          <Globe className="w-8 h-8 text-sky-400" />
+                        )}
+                      </div>
+
+                      {/* Task Title, Reward & Website Domain */}
+                      <div className="min-w-0 flex-1 text-left">
+                        <h2 className="font-display text-[15px] font-semibold text-white truncate leading-snug">
+                          {task.title}
+                        </h2>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5 font-mono-tabular">
+                          <span className="font-semibold text-amber-400">
+                            +{task.reward} BUILD
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">{task.domain}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Action Control: Visit -> Claim -> Done */}
+                    {status === 'idle' ? (
+                      <a
+                        href={task.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => handleVisitWebsiteTask(e, task)}
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_6px_16px_-4px_rgba(0,152,234,0.45)] active:scale-[0.97] transition-all duration-150 whitespace-nowrap shrink-0"
+                      >
+                        <span>Visit</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </a>
+                    ) : status === 'ready_to_claim' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleClaimWebsiteTask(task)}
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 shadow-[0_6px_16px_-4px_rgba(245,158,11,0.45)] active:scale-[0.97] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>Claim</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 bg-emerald-500/15 text-emerald-300 cursor-default whitespace-nowrap shrink-0"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Done</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </section>
           )}
 
@@ -1285,7 +1854,7 @@ function BuildMiningApp() {
                       Mining Boost Package
                     </h3>
                     <p className="text-xs text-sky-100/90 font-medium mt-0.5">
-                      2x Mining Speed · +240 BUILD / 24h
+                      {NFT_BOOST_PACK_CONFIG[1].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[1].bonusPer24h} BUILD / 24h
                     </p>
                   </div>
 
@@ -1414,7 +1983,7 @@ function BuildMiningApp() {
                       Pro Mining Boost
                     </h3>
                     <p className="text-xs text-slate-600 font-medium mt-0.5">
-                      3x Mining Speed · +240 BUILD / 24h
+                      {NFT_BOOST_PACK_CONFIG[2].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[2].bonusPer24h} BUILD / 24h
                     </p>
                   </div>
 
@@ -1597,7 +2166,7 @@ function BuildMiningApp() {
                       Gold Mining Boost
                     </h3>
                     <p className="text-xs text-amber-50/95 font-medium mt-0.5">
-                      5x Mining Speed · +480 BUILD / 24h
+                      {NFT_BOOST_PACK_CONFIG[3].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[3].bonusPer24h} BUILD / 24h
                     </p>
                   </div>
 
@@ -1780,7 +2349,7 @@ function BuildMiningApp() {
                       Silver Mining Boost
                     </h3>
                     <p className="text-xs text-slate-100/95 font-medium mt-0.5">
-                      6x Mining Speed · +600 BUILD / 24h
+                      {NFT_BOOST_PACK_CONFIG[4].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[4].bonusPer24h} BUILD / 24h
                     </p>
                   </div>
 
@@ -1963,7 +2532,7 @@ function BuildMiningApp() {
                       Bronze Mining Boost
                     </h3>
                     <p className="text-xs text-orange-100/95 font-medium mt-0.5">
-                      8x Mining Speed · +840 BUILD / 24h
+                      {NFT_BOOST_PACK_CONFIG[5].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[5].bonusPer24h} BUILD / 24h
                     </p>
                   </div>
 
@@ -2352,8 +2921,10 @@ export default function App() {
   }, []);
 
   return (
-    <TonConnectUIProvider manifestUrl={manifestUrl}>
-      <BuildMiningApp />
-    </TonConnectUIProvider>
+    <ErrorBoundary>
+      <TonConnectUIProvider manifestUrl={manifestUrl}>
+        <BuildMiningApp />
+      </TonConnectUIProvider>
+    </ErrorBoundary>
   );
 }

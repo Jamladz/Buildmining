@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "MinerProfile": {
+      "title": "Miner Profile",
+      "description": "Per-user cloud mining state starting at 0 BUILD balance, tracking 24-hour mining cycles, daily check-ins, Telegram tasks, and active NFT boost packages.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "baseBalance": {
+          "type": "number",
+          "description": "Confirmed BUILD token balance starting at 0 for all new users."
+        },
+        "miningStartTime": {
+          "type": "number",
+          "description": "Epoch timestamp in milliseconds when the active 24h mining session started, or 0 when idle."
+        },
+        "dailyCheckinLastClaim": {
+          "type": "number",
+          "description": "Epoch timestamp in milliseconds of the last Daily Check-in claim, or 0 if never claimed."
+        },
+        "dailyCheckinStreak": {
+          "type": "number",
+          "description": "Consecutive Daily Check-in streak count."
+        },
+        "boostPack1": {
+          "type": "boolean",
+          "description": "Whether NFT Boost Package 1 (1 TON, 2x speed, +10 BUILD/24h) is active."
+        },
+        "boostPack2": {
+          "type": "boolean",
+          "description": "Whether NFT Boost Package 2 (2 TON, 3x speed, +20 BUILD/24h) is active."
+        },
+        "boostPack3": {
+          "type": "boolean",
+          "description": "Whether NFT Boost Package 3 (5 TON, 5x speed, +40 BUILD/24h) is active."
+        },
+        "boostPack4": {
+          "type": "boolean",
+          "description": "Whether NFT Boost Package 4 (6 TON, 6x speed, +50 BUILD/24h) is active."
+        },
+        "boostPack5": {
+          "type": "boolean",
+          "description": "Whether NFT Boost Package 5 (8 TON, 8x speed, +70 BUILD/24h) is active."
+        },
+        "taskJoinBuildmining": {
+          "type": "string",
+          "description": "Completion state of the @buildmining Telegram channel task.",
+          "enum": ["idle", "ready_to_claim", "claimed"],
+          "maxLength": 20
+        },
+        "taskJoinBuilders": {
+          "type": "string",
+          "description": "Completion state of the @builders Telegram channel task.",
+          "enum": ["idle", "ready_to_claim", "claimed"],
+          "maxLength": 20
+        },
+        "taskVisitDedust": {
+          "type": "string",
+          "description": "Completion state of the DeDust website visit task.",
+          "enum": ["idle", "ready_to_claim", "claimed"],
+          "maxLength": 20
+        },
+        "taskVisitStonfi": {
+          "type": "string",
+          "description": "Completion state of the STON.fi website visit task.",
+          "enum": ["idle", "ready_to_claim", "claimed"],
+          "maxLength": 20
+        },
+        "telegramUsername": {
+          "type": "string",
+          "description": "Optional Telegram handle displayed in the mini app.",
+          "maxLength": 64
+        },
+        "tonWallet": {
+          "type": "string",
+          "description": "Optional connected TON user-friendly wallet address.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the miner profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the miner profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "baseBalance",
+        "miningStartTime",
+        "dailyCheckinLastClaim",
+        "dailyCheckinStreak",
+        "boostPack1",
+        "boostPack2",
+        "boostPack3",
+        "boostPack4",
+        "boostPack5",
+        "taskJoinBuildmining",
+        "taskJoinBuilders",
+        "taskVisitDedust",
+        "taskVisitStonfi",
+        "telegramUsername",
+        "tonWallet",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MinerActivity": {
+      "title": "Miner Activity",
+      "description": "Immutable append-only activity log entry recording mining reward claims, daily check-ins, Telegram task claims, and NFT boost activations.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated owner UID matching the parent miner document.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "description": "Category of the recorded activity.",
+          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase"],
+          "maxLength": 32
+        },
+        "amount": {
+          "type": "number",
+          "description": "BUILD reward amount earned or TON cost recorded."
+        },
+        "label": {
+          "type": "string",
+          "description": "Short human-readable activity label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this activity entry was created."
+        }
+      },
+      "required": ["uid", "type", "amount", "label", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/miners/{userId}": {
+      "schema": {
+        "$ref": "#/entities/MinerProfile"
+      },
+      "description": "Private miner account document keyed by Firebase Auth UID. Always initialized with baseBalance = 0."
+    },
+    "/miners/{userId}/activity/{activityId}": {
+      "schema": {
+        "$ref": "#/entities/MinerActivity"
+      },
+      "description": "Owner-scoped append-only ledger of reward claims and NFT boost activations."
+    }
+  }
+}

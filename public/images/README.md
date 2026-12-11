@@ -17,6 +17,9 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **Top Action Icon 1** | `top-icon-1.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **Top Action Icon 2** | `top-icon-2.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **Task: Daily Check-in Icon** | `task-daily-checkin.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
+| **Task: Telegram Channel Icon** | `task-telegram.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
+| **Task: Visit DeDust Icon** | `task-dedust.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
+| **Task: Visit STON.fi Icon** | `task-stonfi.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **TON Connect Manifest Icon** | `ton-icon.webp` | `.webp` (`256 × 256 px`, 1:1) |
 
 All paths are configured in [`src/config/images.ts`](../../src/config/images.ts).

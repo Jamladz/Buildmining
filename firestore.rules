@@ -1,0 +1,331 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helper Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidTaskStatus(status) {
+      return status is string &&
+        status.size() <= 20 &&
+        (status == 'idle' || status == 'ready_to_claim' || status == 'claimed');
+    }
+
+    // 3. Validation Blueprint: MinerProfile (used on both create and update)
+    function isValidMinerProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'baseBalance',
+          'miningStartTime',
+          'dailyCheckinLastClaim',
+          'dailyCheckinStreak',
+          'boostPack1',
+          'boostPack2',
+          'boostPack3',
+          'boostPack4',
+          'boostPack5',
+          'taskJoinBuildmining',
+          'taskJoinBuilders',
+          'telegramUsername',
+          'tonWallet',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'baseBalance',
+          'miningStartTime',
+          'dailyCheckinLastClaim',
+          'dailyCheckinStreak',
+          'boostPack1',
+          'boostPack2',
+          'boostPack3',
+          'boostPack4',
+          'boostPack5',
+          'taskJoinBuildmining',
+          'taskJoinBuilders',
+          'taskVisitDedust',
+          'taskVisitStonfi',
+          'telegramUsername',
+          'tonWallet',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        data.baseBalance is number &&
+        data.baseBalance >= 0 &&
+        data.baseBalance <= 1000000000 &&
+        data.miningStartTime is number &&
+        data.miningStartTime >= 0 &&
+        data.dailyCheckinLastClaim is number &&
+        data.dailyCheckinLastClaim >= 0 &&
+        data.dailyCheckinStreak is number &&
+        data.dailyCheckinStreak >= 0 &&
+        data.dailyCheckinStreak <= 10000 &&
+        data.boostPack1 is bool &&
+        data.boostPack2 is bool &&
+        data.boostPack3 is bool &&
+        data.boostPack4 is bool &&
+        data.boostPack5 is bool &&
+        isValidTaskStatus(data.taskJoinBuildmining) &&
+        isValidTaskStatus(data.taskJoinBuilders) &&
+        (!('taskVisitDedust' in data) || isValidTaskStatus(data.taskVisitDedust)) &&
+        (!('taskVisitStonfi' in data) || isValidTaskStatus(data.taskVisitStonfi)) &&
+        data.telegramUsername is string &&
+        data.telegramUsername.size() <= 64 &&
+        data.tonWallet is string &&
+        data.tonWallet.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Initial state invariant: every new user strictly starts at 0 BUILD balance
+    function isFreshZeroMinerProfile(data) {
+      return data.keys().hasAll(['taskVisitDedust', 'taskVisitStonfi']) &&
+        data.baseBalance == 0 &&
+        data.miningStartTime == 0 &&
+        data.dailyCheckinLastClaim == 0 &&
+        data.dailyCheckinStreak == 0 &&
+        data.boostPack1 == false &&
+        data.boostPack2 == false &&
+        data.boostPack3 == false &&
+        data.boostPack4 == false &&
+        data.boostPack5 == false &&
+        data.taskJoinBuildmining == 'idle' &&
+        data.taskJoinBuilders == 'idle' &&
+        data.taskVisitDedust == 'idle' &&
+        data.taskVisitStonfi == 'idle' &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    // Action-Based Update Helpers (enforcing terminal state locks, exact reward bounds & immutability)
+    function preservesImmortalFields() {
+      return incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().baseBalance >= existing().baseBalance;
+    }
+
+    function preservesTerminalStates() {
+      return (!existing().boostPack1 || incoming().boostPack1 == true) &&
+        (!existing().boostPack2 || incoming().boostPack2 == true) &&
+        (!existing().boostPack3 || incoming().boostPack3 == true) &&
+        (!existing().boostPack4 || incoming().boostPack4 == true) &&
+        (!existing().boostPack5 || incoming().boostPack5 == true) &&
+        (existing().taskJoinBuildmining != 'claimed' || incoming().taskJoinBuildmining == 'claimed') &&
+        (existing().taskJoinBuilders != 'claimed' || incoming().taskJoinBuilders == 'claimed') &&
+        (!('taskVisitDedust' in existing()) || existing().taskVisitDedust != 'claimed' || incoming().taskVisitDedust == 'claimed') &&
+        (!('taskVisitStonfi' in existing()) || existing().taskVisitStonfi != 'claimed' || incoming().taskVisitStonfi == 'claimed');
+    }
+
+    function isStartMiningAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'miningStartTime',
+        'updatedAt'
+      ]) &&
+      incoming().miningStartTime > 0;
+    }
+
+    function isClaimMiningAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'baseBalance',
+        'miningStartTime',
+        'updatedAt'
+      ]) &&
+      existing().miningStartTime > 0 &&
+      incoming().miningStartTime > existing().miningStartTime &&
+      incoming().baseBalance <= existing().baseBalance + 2400;
+    }
+
+    function isDailyCheckinAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'baseBalance',
+        'dailyCheckinLastClaim',
+        'dailyCheckinStreak',
+        'updatedAt'
+      ]) &&
+      incoming().dailyCheckinLastClaim > existing().dailyCheckinLastClaim &&
+      (incoming().dailyCheckinStreak == existing().dailyCheckinStreak + 1 ||
+        incoming().dailyCheckinStreak == 1) &&
+      incoming().baseBalance == existing().baseBalance + 1;
+    }
+
+    function isMarkTelegramTaskReadyAction() {
+      return (
+        incoming().diff(existing()).affectedKeys().hasOnly(['taskJoinBuildmining', 'updatedAt']) &&
+        existing().taskJoinBuildmining == 'idle' &&
+        incoming().taskJoinBuildmining == 'ready_to_claim'
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['taskJoinBuilders', 'updatedAt']) &&
+        existing().taskJoinBuilders == 'idle' &&
+        incoming().taskJoinBuilders == 'ready_to_claim'
+      );
+    }
+
+    function isClaimTelegramTaskAction() {
+      return (
+        incoming().diff(existing()).affectedKeys().hasOnly(['baseBalance', 'taskJoinBuildmining', 'updatedAt']) &&
+        existing().taskJoinBuildmining != 'claimed' &&
+        incoming().taskJoinBuildmining == 'claimed' &&
+        incoming().baseBalance == existing().baseBalance + 7
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['baseBalance', 'taskJoinBuilders', 'updatedAt']) &&
+        existing().taskJoinBuilders != 'claimed' &&
+        incoming().taskJoinBuilders == 'claimed' &&
+        incoming().baseBalance == existing().baseBalance + 7
+      );
+    }
+
+    function isMarkWebsiteTaskReadyAction() {
+      return (
+        incoming().diff(existing()).affectedKeys().hasOnly(['taskVisitDedust', 'updatedAt']) &&
+        (!('taskVisitDedust' in existing()) || existing().taskVisitDedust == 'idle') &&
+        incoming().taskVisitDedust == 'ready_to_claim'
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['taskVisitStonfi', 'updatedAt']) &&
+        (!('taskVisitStonfi' in existing()) || existing().taskVisitStonfi == 'idle') &&
+        incoming().taskVisitStonfi == 'ready_to_claim'
+      );
+    }
+
+    function isClaimWebsiteTaskAction() {
+      return (
+        incoming().diff(existing()).affectedKeys().hasOnly(['baseBalance', 'taskVisitDedust', 'updatedAt']) &&
+        (!('taskVisitDedust' in existing()) || existing().taskVisitDedust != 'claimed') &&
+        incoming().taskVisitDedust == 'claimed' &&
+        incoming().baseBalance == existing().baseBalance + 2
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly(['baseBalance', 'taskVisitStonfi', 'updatedAt']) &&
+        (!('taskVisitStonfi' in existing()) || existing().taskVisitStonfi != 'claimed') &&
+        incoming().taskVisitStonfi == 'claimed' &&
+        incoming().baseBalance == existing().baseBalance + 2
+      );
+    }
+
+    function isBoostPackAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'boostPack1',
+        'boostPack2',
+        'boostPack3',
+        'boostPack4',
+        'boostPack5',
+        'updatedAt'
+      ]);
+    }
+
+    function isProfileMetaAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'telegramUsername',
+        'tonWallet',
+        'updatedAt'
+      ]);
+    }
+
+    // 4. Validation Blueprint: MinerActivity (append-only subcollection)
+    function isValidMinerActivity(data, userId) {
+      return data.keys().hasAll(['uid', 'type', 'amount', 'label', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'type', 'amount', 'label', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.uid == userId &&
+        data.type is string &&
+        data.type.size() <= 32 &&
+        (data.type == 'mining_claim' ||
+          data.type == 'daily_checkin' ||
+          data.type == 'telegram_task' ||
+          data.type == 'website_task' ||
+          data.type == 'boost_purchase') &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 1000000 &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 80 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    // 5. Collection Rules: /miners/{userId}
+    match /miners/{userId} {
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+      allow delete: if false;
+
+      allow create: if isValidId(userId) &&
+        isVerifiedOwner(userId) &&
+        isValidMinerProfile(incoming(), userId) &&
+        isFreshZeroMinerProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+        isVerifiedOwner(userId) &&
+        isValidMinerProfile(incoming(), userId) &&
+        preservesImmortalFields() &&
+        preservesTerminalStates() && (
+          isStartMiningAction() ||
+          isClaimMiningAction() ||
+          isDailyCheckinAction() ||
+          isMarkTelegramTaskReadyAction() ||
+          isClaimTelegramTaskAction() ||
+          isMarkWebsiteTaskReadyAction() ||
+          isClaimWebsiteTaskAction() ||
+          isBoostPackAction() ||
+          isProfileMetaAction()
+        );
+
+      // 6. Subcollection Rules: /miners/{userId}/activity/{activityId} (Master Gate)
+      match /activity/{activityId} {
+        allow get: if isValidId(userId) &&
+          isValidId(activityId) &&
+          isVerifiedOwner(userId) &&
+          existing().uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow list: if isValidId(userId) &&
+          isVerifiedOwner(userId) &&
+          existing().uid == request.auth.uid &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(activityId) &&
+          isVerifiedOwner(userId) &&
+          isValidMinerActivity(incoming(), userId) &&
+          exists(/databases/$(database)/documents/miners/$(userId)) &&
+          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

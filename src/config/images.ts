@@ -17,7 +17,10 @@
  * 11. Top Action Icon 1:            /public/images/top-icon-1.webp
  * 12. Top Action Icon 2:            /public/images/top-icon-2.webp
  * 13. Task Daily Check-in Icon:     /public/images/task-daily-checkin.webp
- * 14. App TON Connect Icon:         /public/images/ton-icon.webp
+ * 14. Task Telegram Channel Icon:   /public/images/task-telegram.webp
+ * 15. Task Visit DeDust Icon:       /public/images/task-dedust.webp
+ * 16. Task Visit STON.fi Icon:      /public/images/task-stonfi.webp
+ * 17. App TON Connect Icon:         /public/images/ton-icon.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -101,5 +104,23 @@ export const APP_IMAGES = {
     primary: '/images/task-daily-checkin.webp',
     fallback: '/src/assets/images/task-daily-checkin.webp',
     fileName: 'task-daily-checkin.webp',
+  },
+  /** Tasks Page — Join Telegram Channel frameless icon */
+  taskTelegram: {
+    primary: '/images/task-telegram.webp',
+    fallback: '/src/assets/images/task-telegram.webp',
+    fileName: 'task-telegram.webp',
+  },
+  /** Tasks Page — Visit DeDust Swap frameless icon */
+  taskDedust: {
+    primary: '/images/task-dedust.webp',
+    fallback: '/src/assets/images/task-dedust.webp',
+    fileName: 'task-dedust.webp',
+  },
+  /** Tasks Page — Visit STON.fi Swap frameless icon */
+  taskStonfi: {
+    primary: '/images/task-stonfi.webp',
+    fallback: '/src/assets/images/task-stonfi.webp',
+    fileName: 'task-stonfi.webp',
   },
 } as const;
