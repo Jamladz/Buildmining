@@ -9,7 +9,8 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **Slider Card 2 Image** | `slider-card-2.webp` | `.webp` (`512 × 512 px`, 1:1) |
 | **Slider Card 3 Image** | `slider-card-3.webp` | `.webp` (`512 × 512 px`, 1:1) |
 | **Slider Card 4 Image** | `slider-card-4.webp` | `.webp` (`512 × 512 px`, 1:1) |
-| **NFT Starter Card (Free Mining NFT)** | `nft-free-starter.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
+| **NFT Starter Card (Genesis Core NFT)** | `nft-free-starter.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
+| **NFT Referral Card (Vanguard Nexus NFT — 3 Friends)** | `nft-referral-milestone.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 1 (Mining Boost Package)** | `nft-boost-pack-1.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 2 (Frost Boost Package)** | `nft-boost-pack-2.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 3 (Gold Boost Package)** | `nft-boost-pack-3.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |

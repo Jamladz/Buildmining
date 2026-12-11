@@ -30,7 +30,11 @@
         },
         "freeStarterNft": {
           "type": "boolean",
-          "description": "Whether the user has claimed the free Starter NFT (10 BUILD / 24h) to begin mining."
+          "description": "Whether the user has claimed the free Genesis Core NFT (10 BUILD / 24h) to begin mining."
+        },
+        "referralNft": {
+          "type": "boolean",
+          "description": "Whether the user has unlocked and claimed the Vanguard Nexus NFT by referring 3 friends (+10 BUILD / 24h)."
         },
         "boostPack1": {
           "type": "boolean",
@@ -118,6 +122,7 @@
         "dailyCheckinLastClaim",
         "dailyCheckinStreak",
         "freeStarterNft",
+        "referralNft",
         "boostPack1",
         "boostPack2",
         "boostPack3",
@@ -151,7 +156,7 @@
         "type": {
           "type": "string",
           "description": "Category of the recorded activity.",
-          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase", "free_nft_claim", "referral_bonus", "withdraw_request"],
+          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase", "free_nft_claim", "referral_nft_claim", "referral_bonus", "withdraw_request"],
           "maxLength": 32
         },
         "amount": {

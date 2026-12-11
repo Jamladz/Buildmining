@@ -124,6 +124,7 @@ export interface CloudMinerProfile {
   dailyCheckinLastClaim: number;
   dailyCheckinStreak: number;
   freeStarterNft: boolean;
+  referralNft: boolean;
   boostPack1: boolean;
   boostPack2: boolean;
   boostPack3: boolean;
@@ -157,6 +158,7 @@ export type ActivityType =
   | 'website_task'
   | 'boost_purchase'
   | 'free_nft_claim'
+  | 'referral_nft_claim'
   | 'referral_bonus'
   | 'withdraw_request';
 
@@ -210,6 +212,7 @@ export async function ensureMinerProfile(
         dailyCheckinStreak:
           typeof data.dailyCheckinStreak === 'number' ? data.dailyCheckinStreak : 0,
         freeStarterNft: Boolean(data.freeStarterNft),
+        referralNft: Boolean(data.referralNft),
         boostPack1: Boolean(data.boostPack1),
         boostPack2: Boolean(data.boostPack2),
         boostPack3: Boolean(data.boostPack3),
@@ -254,6 +257,7 @@ export async function ensureMinerProfile(
     dailyCheckinLastClaim: 0,
     dailyCheckinStreak: 0,
     freeStarterNft: false,
+    referralNft: false,
     boostPack1: false,
     boostPack2: false,
     boostPack3: false,
@@ -309,6 +313,7 @@ export function subscribeToMinerProfile(
         dailyCheckinStreak:
           typeof data.dailyCheckinStreak === 'number' ? data.dailyCheckinStreak : 0,
         freeStarterNft: Boolean(data.freeStarterNft),
+        referralNft: Boolean(data.referralNft),
         boostPack1: Boolean(data.boostPack1),
         boostPack2: Boolean(data.boostPack2),
         boostPack3: Boolean(data.boostPack3),
@@ -379,6 +384,7 @@ export async function updateMinerFields(
     sanitized.dailyCheckinStreak = clampNumber(Math.floor(fields.dailyCheckinStreak), 0, 10000);
   }
   if (typeof fields.freeStarterNft === 'boolean') sanitized.freeStarterNft = fields.freeStarterNft;
+  if (typeof fields.referralNft === 'boolean') sanitized.referralNft = fields.referralNft;
   if (typeof fields.boostPack1 === 'boolean') sanitized.boostPack1 = fields.boostPack1;
   if (typeof fields.boostPack2 === 'boolean') sanitized.boostPack2 = fields.boostPack2;
   if (typeof fields.boostPack3 === 'boolean') sanitized.boostPack3 = fields.boostPack3;

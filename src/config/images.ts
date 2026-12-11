@@ -10,6 +10,7 @@
  * 4. Slider Card 3 Banner:          /public/images/slider-card-3.webp
  * 5. Slider Card 4 Banner:          /public/images/slider-card-4.webp
  * 6. NFT Starter Card (Free):       /public/images/nft-free-starter.webp
+ * 6b. NFT Referral Card (3 Friends):/public/images/nft-referral-milestone.webp
  * 7. NFT Page Card 1 (1 TON Boost): /public/images/nft-boost-pack-1.webp
  * 8. NFT Page Card 2 (2 TON Boost): /public/images/nft-boost-pack-2.webp
  * 9. NFT Page Card 3 (5 TON Boost): /public/images/nft-boost-pack-3.webp
@@ -47,11 +48,17 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/nft-card-booster.webp',
     fileName: 'nft-card-booster.webp',
   },
-  /** NFT Page — Top Orange Card: Free Starter NFT (10 BUILD / 24h) transparent side image */
+  /** NFT Page — Top Orange Card: Genesis Core NFT (10 BUILD / 24h) transparent side image */
   nftFreeStarter: {
     primary: '/images/nft-free-starter.webp',
     fallback: '/src/assets/images/nft-free-starter.webp',
     fileName: 'nft-free-starter.webp',
+  },
+  /** NFT Page — Green Referral Milestone Card: Vanguard Nexus NFT (Invite 3 Friends) transparent side image */
+  nftReferralMilestone: {
+    primary: '/images/nft-referral-milestone.webp',
+    fallback: '/src/assets/images/nft-referral-milestone.webp',
+    fileName: 'nft-referral-milestone.webp',
   },
   /** NFT Page — Card 1: Mining Boost Package (1 TON) transparent side image */
   nftBoostPack1: {
@@ -89,7 +96,7 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/slider-card-2.webp',
     fileName: 'slider-card-2.webp',
   },
-  /** Third slider card: Green "Withdraw BUILD to TON Wallet" promo card */
+  /** Third slider card: Blue "Withdraw BUILD to TON Wallet" promo card */
   sliderCard3: {
     primary: '/images/slider-card-3.webp',
     fallback: '/src/assets/images/slider-card-3.webp',

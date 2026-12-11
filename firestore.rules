@@ -65,6 +65,7 @@ service cloud.firestore {
           'dailyCheckinLastClaim',
           'dailyCheckinStreak',
           'freeStarterNft',
+          'referralNft',
           'boostPack1',
           'boostPack2',
           'boostPack3',
@@ -96,6 +97,7 @@ service cloud.firestore {
         data.dailyCheckinStreak >= 0 &&
         data.dailyCheckinStreak <= 10000 &&
         (!('freeStarterNft' in data) || data.freeStarterNft is bool) &&
+        (!('referralNft' in data) || data.referralNft is bool) &&
         data.boostPack1 is bool &&
         data.boostPack2 is bool &&
         data.boostPack3 is bool &&
@@ -120,6 +122,7 @@ service cloud.firestore {
     function isFreshZeroMinerProfile(data) {
       return data.keys().hasAll([
           'freeStarterNft',
+          'referralNft',
           'taskVisitDedust',
           'taskVisitStonfi',
           'telegramId',
@@ -131,6 +134,7 @@ service cloud.firestore {
         data.dailyCheckinLastClaim == 0 &&
         data.dailyCheckinStreak == 0 &&
         data.freeStarterNft == false &&
+        data.referralNft == false &&
         data.boostPack1 == false &&
         data.boostPack2 == false &&
         data.boostPack3 == false &&
@@ -159,6 +163,7 @@ service cloud.firestore {
 
     function preservesTerminalStates() {
       return (!('freeStarterNft' in existing()) || !existing().freeStarterNft || incoming().freeStarterNft == true) &&
+        (!('referralNft' in existing()) || !existing().referralNft || incoming().referralNft == true) &&
         (!('referralBonusClaimed' in existing()) || !existing().referralBonusClaimed || incoming().referralBonusClaimed == true) &&
         (!existing().boostPack1 || incoming().boostPack1 == true) &&
         (!existing().boostPack2 || incoming().boostPack2 == true) &&
@@ -275,6 +280,15 @@ service cloud.firestore {
       );
     }
 
+    function isClaimReferralNftAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'referralNft',
+        'updatedAt'
+      ]) &&
+      (!('referralNft' in existing()) || existing().referralNft == false) &&
+      incoming().referralNft == true;
+    }
+
     function isBoostPackAction() {
       return incoming().diff(existing()).affectedKeys().hasOnly([
         'boostPack1',
@@ -335,6 +349,7 @@ service cloud.firestore {
           data.type == 'website_task' ||
           data.type == 'boost_purchase' ||
           data.type == 'free_nft_claim' ||
+          data.type == 'referral_nft_claim' ||
           data.type == 'referral_bonus' ||
           data.type == 'withdraw_request') &&
         data.amount is number &&
@@ -440,6 +455,7 @@ service cloud.firestore {
             isMarkWebsiteTaskReadyAction() ||
             isClaimWebsiteTaskAction() ||
             isClaimFreeStarterNftAction() ||
+            isClaimReferralNftAction() ||
             isClaimReferralBonusAction() ||
             isBoostPackAction() ||
             isProfileMetaAction()

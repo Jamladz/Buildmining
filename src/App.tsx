@@ -60,7 +60,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
-type SheetPackId = 'free' | BoostPackId;
+type SheetPackId = 'free' | 'referral' | BoostPackId;
 
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const MINING_REWARD_PER_24H = 10; // Base free plan: 10 BUILD per 24 hours
@@ -68,6 +68,8 @@ const INITIAL_USER_BALANCE = 0; // Every new user starts at 0 BUILD
 const STORAGE_KEY_MINING = 'build_mining_state_v2';
 const LEGACY_STORAGE_KEY_MINING = 'build_mining_state_v1';
 const FREE_STARTER_NFT_STORAGE_KEY = 'build_mining_nft_free_starter_v1';
+const REFERRAL_NFT_STORAGE_KEY = 'build_mining_nft_referral_3_v1';
+const REFERRAL_NFT_REQUIRED_FRIENDS = 3;
 const DAILY_CHECKIN_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const DAILY_CHECKIN_REWARD = 1; // +1 BUILD daily check-in reward
 const STORAGE_KEY_DAILY_CHECKIN = 'build_mining_daily_checkin_v1';
@@ -159,11 +161,11 @@ interface BoostPackMeta {
 }
 
 const FREE_STARTER_NFT_META = {
-  title: 'Free Starter NFT',
+  title: 'Genesis Core NFT',
   speedLabel: '1x',
   dailyYield: MINING_REWARD_PER_24H, // 10 BUILD / 24h
   description:
-    'Collect your free Starter NFT to activate 24-hour cloud mining and earn 10 BUILD every day automatically.',
+    'Claim your free Genesis Core NFT to activate 24-hour cloud mining and earn 10 BUILD every day automatically.',
   headerGradientClass:
     'bg-[linear-gradient(135deg,#C2410C_0%,#EA580C_48%,#FB923C_100%)]',
   isLightHeader: false,
@@ -173,13 +175,29 @@ const FREE_STARTER_NFT_META = {
   imageFallback: APP_IMAGES.nftFreeStarter.fallback,
 };
 
+const REFERRAL_NFT_META = {
+  title: 'Vanguard Nexus NFT',
+  speedLabel: '+1x',
+  bonusPer24h: 10, // +10 BUILD / 24h permanent mining boost
+  requiredFriends: REFERRAL_NFT_REQUIRED_FRIENDS,
+  description:
+    'Invite 3 friends using your unique referral link to unlock Vanguard Nexus NFT and permanently boost your daily cloud mining by +10 BUILD every 24 hours.',
+  headerGradientClass:
+    'bg-[linear-gradient(135deg,#047857_0%,#10B981_48%,#34D399_100%)]',
+  isLightHeader: false,
+  particleType: 'stars' as const,
+  particleColorClass: 'text-emerald-50 drop-shadow-[0_0_8px_rgba(209,250,229,0.95)]',
+  imagePrimary: APP_IMAGES.nftReferralMilestone.primary,
+  imageFallback: APP_IMAGES.nftReferralMilestone.fallback,
+};
+
 const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
   1: {
     amountNanoton: '1000000000', // 1 TON
     priceTon: 1,
     storageKey: 'build_mining_nft_boost_pack_1_v1',
     bonusPer24h: 10,
-    title: 'Mining Boost Package',
+    title: 'Aether Pulse NFT',
     speedLabel: '2x',
     description:
       'Adds +10 BUILD every 24 hours (2x base mining speed) permanently with automatic TON activation.',
@@ -196,7 +214,7 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     priceTon: 2,
     storageKey: 'build_mining_nft_boost_pack_2_v1',
     bonusPer24h: 20,
-    title: 'Pro Mining Boost',
+    title: 'Polaris Prism NFT',
     speedLabel: '3x',
     description:
       'Adds +20 BUILD every 24-hour cycle (3x base mining speed) permanently with instant TON confirmation.',
@@ -213,7 +231,7 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     priceTon: 5,
     storageKey: 'build_mining_nft_boost_pack_3_v1',
     bonusPer24h: 40,
-    title: 'Gold Mining Boost',
+    title: 'Helios Crown NFT',
     speedLabel: '5x',
     description:
       'Unlocks +40 BUILD per 24 hours (5x base mining speed) permanently and stacks with all other active boosts.',
@@ -230,7 +248,7 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     priceTon: 6,
     storageKey: 'build_mining_nft_boost_pack_4_v1',
     bonusPer24h: 50,
-    title: 'Silver Mining Boost',
+    title: 'Quantum Aegis NFT',
     speedLabel: '6x',
     description:
       'Boosts daily cloud mining yield by +50 BUILD (6x base mining speed) permanently upon TON confirmation.',
@@ -247,7 +265,7 @@ const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
     priceTon: 8,
     storageKey: 'build_mining_nft_boost_pack_5_v1',
     bonusPer24h: 70,
-    title: 'Bronze Mining Boost',
+    title: 'Sovereign Apex NFT',
     speedLabel: '8x',
     description:
       'Maximum +70 BUILD daily mining boost (8x base mining speed) activated permanently via automatic TON payment.',
@@ -489,6 +507,15 @@ function BuildMiningApp() {
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
     try {
       return localStorage.getItem(FREE_STARTER_NFT_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [referralNftImgError, setReferralNftImgError] = useState(false);
+  const [referralNftImgUseFallback, setReferralNftImgUseFallback] = useState(false);
+  const [hasReferralNft, setHasReferralNft] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(REFERRAL_NFT_STORAGE_KEY) === 'true';
     } catch {
       return false;
     }
@@ -769,6 +796,15 @@ function BuildMiningApp() {
             // ignore storage errors
           }
         }
+        const cloudReferralNft = Boolean(initialProfile.referralNft);
+        setHasReferralNft(cloudReferralNft);
+        if (cloudReferralNft) {
+          try {
+            localStorage.setItem(REFERRAL_NFT_STORAGE_KEY, 'true');
+          } catch {
+            // ignore storage errors
+          }
+        }
         if (initialProfile.referralBonusClaimed) {
           setReferralState({
             referredBy: initialProfile.referredBy || null,
@@ -894,7 +930,7 @@ function BuildMiningApp() {
   }, [cloudProfileReady, firebaseUser?.uid, myTelegramId]);
 
   useEffect(() => {
-    if (activeTab !== 'referral' || !cloudProfileReady || !firebaseUser?.uid) return;
+    if ((activeTab !== 'referral' && activeTab !== 'nft') || !cloudProfileReady || !firebaseUser?.uid) return;
     void refreshInvitedFriends();
   }, [activeTab, cloudProfileReady, firebaseUser?.uid, refreshInvitedFriends]);
 
@@ -1094,6 +1130,7 @@ function BuildMiningApp() {
 
   const effectiveRewardPer24h =
     MINING_REWARD_PER_24H +
+    (hasReferralNft ? REFERRAL_NFT_META.bonusPer24h : 0) +
     (activeBoostPacks[1] ? NFT_BOOST_PACK_CONFIG[1].bonusPer24h : 0) +
     (activeBoostPacks[2] ? NFT_BOOST_PACK_CONFIG[2].bonusPer24h : 0) +
     (activeBoostPacks[3] ? NFT_BOOST_PACK_CONFIG[3].bonusPer24h : 0) +
@@ -1144,12 +1181,17 @@ function BuildMiningApp() {
 
   const isMiningUnlocked =
     hasFreeStarterNft ||
+    hasReferralNft ||
     miningState.miningStartTime !== null ||
     activeBoostPacks[1] ||
     activeBoostPacks[2] ||
     activeBoostPacks[3] ||
     activeBoostPacks[4] ||
     activeBoostPacks[5];
+
+  const referralFriendsProgress = Math.min(invitedFriends.length, REFERRAL_NFT_REQUIRED_FRIENDS);
+  const canClaimReferralNft =
+    !hasReferralNft && invitedFriends.length >= REFERRAL_NFT_REQUIRED_FRIENDS;
 
   const handleClaimFreeStarterNft = () => {
     if (hasFreeStarterNft) return;
@@ -1179,7 +1221,40 @@ function BuildMiningApp() {
         : { freeStarterNft: true };
       void updateMinerFields(uid, fieldsToUpdate)
         .then(() =>
-          recordMinerActivity(uid, 'free_nft_claim', MINING_REWARD_PER_24H, 'Free Starter NFT')
+          recordMinerActivity(uid, 'free_nft_claim', MINING_REWARD_PER_24H, FREE_STARTER_NFT_META.title)
+        )
+        .catch(() => {});
+    }
+  };
+
+  const handleClaimReferralNft = () => {
+    if (hasReferralNft) return;
+    if (invitedFriends.length < REFERRAL_NFT_REQUIRED_FRIENDS) {
+      triggerHaptic('medium');
+      setSelectedPackId(null);
+      setActiveTab('referral');
+      return;
+    }
+
+    triggerHaptic('heavy');
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+
+    setHasReferralNft(true);
+    try {
+      localStorage.setItem(REFERRAL_NFT_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+
+    if (uid) {
+      void updateMinerFields(uid, { referralNft: true })
+        .then(() =>
+          recordMinerActivity(
+            uid,
+            'referral_nft_claim',
+            REFERRAL_NFT_META.bonusPer24h,
+            REFERRAL_NFT_META.title
+          )
         )
         .catch(() => {});
     }
@@ -1674,11 +1749,15 @@ function BuildMiningApp() {
   };
 
   const selectedPaidPack =
-    selectedPackId !== null && selectedPackId !== 'free'
+    selectedPackId !== null && selectedPackId !== 'free' && selectedPackId !== 'referral'
       ? NFT_BOOST_PACK_CONFIG[selectedPackId]
       : null;
   const selectedSheetMeta =
-    selectedPackId === 'free' ? FREE_STARTER_NFT_META : selectedPaidPack;
+    selectedPackId === 'free'
+      ? FREE_STARTER_NFT_META
+      : selectedPackId === 'referral'
+        ? REFERRAL_NFT_META
+        : selectedPaidPack;
 
   const ownedProfileNfts = useMemo(() => {
     const items: Array<{
@@ -1717,6 +1796,31 @@ function BuildMiningApp() {
             setFreeStarterImgUseFallback(true);
           } else {
             setFreeStarterImgError(true);
+          }
+        },
+      });
+    }
+
+    if (hasReferralNft) {
+      items.push({
+        id: 'referral',
+        title: REFERRAL_NFT_META.title,
+        subtitle: `${REFERRAL_NFT_META.speedLabel} Speed · +${REFERRAL_NFT_META.bonusPer24h} BUILD / 24h`,
+        gradientClass: REFERRAL_NFT_META.headerGradientClass,
+        borderShadowClass:
+          'border-emerald-200/40 shadow-[0_10px_26px_-8px_rgba(16,185,129,0.5),inset_0_1px_1px_rgba(255,255,255,0.38)]',
+        isLight: false,
+        particleType: 'stars',
+        particleColorClass: REFERRAL_NFT_META.particleColorClass,
+        imagePrimary: REFERRAL_NFT_META.imagePrimary,
+        imageFallback: REFERRAL_NFT_META.imageFallback,
+        imgError: referralNftImgError,
+        imgUseFallback: referralNftImgUseFallback,
+        onImgError: () => {
+          if (!referralNftImgUseFallback) {
+            setReferralNftImgUseFallback(true);
+          } else {
+            setReferralNftImgError(true);
           }
         },
       });
@@ -1806,9 +1910,12 @@ function BuildMiningApp() {
     return items;
   }, [
     hasFreeStarterNft,
+    hasReferralNft,
     activeBoostPacks,
     freeStarterImgError,
     freeStarterImgUseFallback,
+    referralNftImgError,
+    referralNftImgUseFallback,
     boostPack1ImgError,
     boostPack1ImgUseFallback,
     boostPack2ImgError,
@@ -2310,7 +2417,7 @@ function BuildMiningApp() {
                       </div>
                     </div>
 
-                    {/* Slide 3: Green — Withdraw BUILD to TON Wallet + Withdraw Now with Arrow + Unframed Top-Breakout Transparent Image */}
+                    {/* Slide 3: Blue — Withdraw BUILD to TON Wallet + Withdraw Now with Arrow + Unframed Top-Breakout Transparent Image */}
                     <div
                       className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         activeCardIndex === 2
@@ -2332,7 +2439,7 @@ function BuildMiningApp() {
                             openWithdrawSheet();
                           }
                         }}
-                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#047857_0%,#10B981_50%,#34D399_100%)] border border-emerald-200/40 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(16,185,129,0.48),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/40 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(0,152,234,0.48),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
                       >
                         {/* White Twinkling Stars Background Layer */}
                         <div
@@ -2410,7 +2517,7 @@ function BuildMiningApp() {
                           <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
                             Withdraw BUILD to TON Wallet
                           </h3>
-                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#047857] bg-white hover:bg-emerald-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0077B5] bg-white hover:bg-sky-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
                             <span>Withdraw Now</span>
                             <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
                           </span>
@@ -2438,7 +2545,7 @@ function BuildMiningApp() {
                               className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.03]"
                             />
                           ) : (
-                            <Wallet className="w-16 h-16 text-emerald-100 drop-shadow-md" />
+                            <Wallet className="w-16 h-16 text-sky-100 drop-shadow-md" />
                           )}
                         </div>
                       </div>
@@ -2559,7 +2666,7 @@ function BuildMiningApp() {
                     : miningMetrics.isCompleted
                     ? `Cycle Completed · Claim +${effectiveRewardPer24h} BUILD`
                     : !isMiningUnlocked
-                    ? 'Claim Free Starter NFT to Begin Mining'
+                    ? `Claim ${FREE_STARTER_NFT_META.title} to Begin Mining`
                     : '24-Hour Cloud Mining Ready'}
                 </p>
               </div>
@@ -3359,6 +3466,168 @@ function BuildMiningApp() {
                 </div>
               </div>
 
+              {/* Green Referral Milestone Card: Vanguard Nexus NFT — Invite 3 Friends to Unlock + Harmonious Twinkling White Stars */}
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet('referral')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet('referral');
+                  }
+                }}
+                className="mt-6 group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#047857_0%,#10B981_48%,#34D399_100%)] border border-emerald-200/40 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(16,185,129,0.5),inset_0_1px_1px_rgba(255,255,255,0.38)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
+                {/* Harmonious Twinkling White Stars Background Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-white/15 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-2.5 left-4 w-3.5 h-3.5 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-4 left-[40%] w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-3.5 left-[46%] w-3 h-3 text-emerald-50 drop-shadow-[0_0_5px_rgba(209,250,229,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-3 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-emerald-50 drop-shadow-[0_0_6px_rgba(209,250,229,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 left-[24%] w-2.5 h-2.5 text-white"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-2.5 right-3.5 w-4 h-4 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-3 right-4 w-3 h-3 text-emerald-50 drop-shadow-[0_0_5px_rgba(209,250,229,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Left Content: Vanguard Nexus Title + 3-Friend Milestone Subtitle + Claim/Invite Button */}
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                      {REFERRAL_NFT_META.title}
+                    </h3>
+                    <p className="text-xs text-emerald-50/95 font-medium mt-0.5">
+                      Invite 3 Friends · +{REFERRAL_NFT_META.bonusPer24h} BUILD / 24h
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasReferralNft) {
+                          openBoostPackSheet('referral');
+                        } else {
+                          handleClaimReferralNft();
+                        }
+                      }}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        hasReferralNft
+                          ? 'bg-white/20 text-white border border-white/40 cursor-pointer'
+                          : canClaimReferralNft
+                            ? 'bg-white hover:bg-emerald-50 text-[#047857] shadow-[0_4px_14px_rgba(0,0,0,0.18)] active:scale-[0.97] cursor-pointer'
+                            : 'bg-white/95 hover:bg-white text-[#047857] shadow-[0_4px_14px_rgba(0,0,0,0.16)] active:scale-[0.97] cursor-pointer'
+                      }`}
+                    >
+                      {hasReferralNft ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" />
+                          <span>NFT Activated</span>
+                        </>
+                      ) : canClaimReferralNft ? (
+                        <>
+                          <Gift className="w-4 h-4 text-[#047857] shrink-0" />
+                          <span>Claim Free NFT</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-4 h-4 text-[#047857] shrink-0" />
+                          <span className="font-mono-tabular">
+                            Invite ({referralFriendsProgress}/{REFERRAL_NFT_REQUIRED_FRIENDS})
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right Side Unframed Transparent Image: Breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                  {!referralNftImgError ? (
+                    <img
+                      src={
+                        referralNftImgUseFallback
+                          ? APP_IMAGES.nftReferralMilestone.fallback
+                          : APP_IMAGES.nftReferralMilestone.primary
+                      }
+                      alt={REFERRAL_NFT_META.title}
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!referralNftImgUseFallback) {
+                          setReferralNftImgUseFallback(true);
+                        } else {
+                          setReferralNftImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <Users className="w-16 h-16 text-emerald-100 drop-shadow-md" />
+                  )}
+                </div>
+              </div>
+
               {/* Card 1: Blue Mining Boost Package — Twinkling White Stars + Auto 1 TON Payment + Top-Breakout Transparent Image */}
               <div
                 role="button"
@@ -3447,7 +3716,7 @@ function BuildMiningApp() {
                 <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
-                      Mining Boost Package
+                      {NFT_BOOST_PACK_CONFIG[1].title}
                     </h3>
                     <p className="text-xs text-sky-100/90 font-medium mt-0.5">
                       {NFT_BOOST_PACK_CONFIG[1].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[1].bonusPer24h} BUILD / 24h
@@ -3524,7 +3793,7 @@ function BuildMiningApp() {
                           ? APP_IMAGES.nftBoostPack1.fallback
                           : APP_IMAGES.nftBoostPack1.primary
                       }
-                      alt="Mining Boost Package"
+                      alt={NFT_BOOST_PACK_CONFIG[1].title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!boostPack1ImgUseFallback) {
@@ -3576,7 +3845,7 @@ function BuildMiningApp() {
                 <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-slate-900 leading-snug tracking-tight">
-                      Pro Mining Boost
+                      {NFT_BOOST_PACK_CONFIG[2].title}
                     </h3>
                     <p className="text-xs text-slate-600 font-medium mt-0.5">
                       {NFT_BOOST_PACK_CONFIG[2].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[2].bonusPer24h} BUILD / 24h
@@ -3653,7 +3922,7 @@ function BuildMiningApp() {
                           ? APP_IMAGES.nftBoostPack2.fallback
                           : APP_IMAGES.nftBoostPack2.primary
                       }
-                      alt="Pro Mining Boost Package"
+                      alt={NFT_BOOST_PACK_CONFIG[2].title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!boostPack2ImgUseFallback) {
@@ -3759,7 +4028,7 @@ function BuildMiningApp() {
                 <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
-                      Gold Mining Boost
+                      {NFT_BOOST_PACK_CONFIG[3].title}
                     </h3>
                     <p className="text-xs text-amber-50/95 font-medium mt-0.5">
                       {NFT_BOOST_PACK_CONFIG[3].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[3].bonusPer24h} BUILD / 24h
@@ -3836,7 +4105,7 @@ function BuildMiningApp() {
                           ? APP_IMAGES.nftBoostPack3.fallback
                           : APP_IMAGES.nftBoostPack3.primary
                       }
-                      alt="Gold Mining Boost Package"
+                      alt={NFT_BOOST_PACK_CONFIG[3].title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!boostPack3ImgUseFallback) {
@@ -3942,7 +4211,7 @@ function BuildMiningApp() {
                 <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
-                      Silver Mining Boost
+                      {NFT_BOOST_PACK_CONFIG[4].title}
                     </h3>
                     <p className="text-xs text-slate-100/95 font-medium mt-0.5">
                       {NFT_BOOST_PACK_CONFIG[4].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[4].bonusPer24h} BUILD / 24h
@@ -4019,7 +4288,7 @@ function BuildMiningApp() {
                           ? APP_IMAGES.nftBoostPack4.fallback
                           : APP_IMAGES.nftBoostPack4.primary
                       }
-                      alt="Silver Mining Boost Package"
+                      alt={NFT_BOOST_PACK_CONFIG[4].title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!boostPack4ImgUseFallback) {
@@ -4125,7 +4394,7 @@ function BuildMiningApp() {
                 <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
                   <div>
                     <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
-                      Bronze Mining Boost
+                      {NFT_BOOST_PACK_CONFIG[5].title}
                     </h3>
                     <p className="text-xs text-orange-100/95 font-medium mt-0.5">
                       {NFT_BOOST_PACK_CONFIG[5].speedLabel} Mining Speed · +{NFT_BOOST_PACK_CONFIG[5].bonusPer24h} BUILD / 24h
@@ -4202,7 +4471,7 @@ function BuildMiningApp() {
                           ? APP_IMAGES.nftBoostPack5.fallback
                           : APP_IMAGES.nftBoostPack5.primary
                       }
-                      alt="Bronze Mining Boost Package"
+                      alt={NFT_BOOST_PACK_CONFIG[5].title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!boostPack5ImgUseFallback) {
@@ -4706,7 +4975,7 @@ function BuildMiningApp() {
                           No NFT Cards Owned Yet
                         </p>
                         <p className="text-xs text-slate-400 max-w-[240px] leading-relaxed">
-                          Claim your Free Starter NFT or activate a Boost NFT to see your cards here.
+                          Claim your {FREE_STARTER_NFT_META.title} or activate a Boost NFT to see your cards here.
                         </p>
                       </div>
                       <button
@@ -4899,6 +5168,8 @@ function BuildMiningApp() {
                     />
                   ) : selectedPackId === 'free' ? (
                     <Pickaxe className="w-16 h-16 text-orange-100" />
+                  ) : selectedPackId === 'referral' ? (
+                    <Users className="w-16 h-16 text-emerald-100" />
                   ) : (
                     <Gem
                       className={`w-16 h-16 ${
@@ -4918,7 +5189,9 @@ function BuildMiningApp() {
                   <p className="text-xs text-slate-400">
                     {selectedPackId === 'free'
                       ? 'Free Cloud Mining Starter · Instant Activation'
-                      : 'Permanent Cloud Mining Boost · TON Network'}
+                      : selectedPackId === 'referral'
+                        ? 'Referral Milestone Reward · Invite 3 Friends'
+                        : 'Permanent Cloud Mining Boost · TON Network'}
                   </p>
                 </div>
 
@@ -4937,13 +5210,19 @@ function BuildMiningApp() {
                     <div className="font-mono-tabular text-sm font-bold text-amber-400 mt-0.5">
                       {selectedPackId === 'free'
                         ? `${FREE_STARTER_NFT_META.dailyYield} BUILD`
-                        : `+${selectedPaidPack?.bonusPer24h ?? 0} BUILD`}
+                        : selectedPackId === 'referral'
+                          ? `+${REFERRAL_NFT_META.bonusPer24h} BUILD`
+                          : `+${selectedPaidPack?.bonusPer24h ?? 0} BUILD`}
                     </div>
                   </div>
                   <div className="px-2">
-                    <div className="text-[11px] text-slate-400">Duration</div>
-                    <div className="font-display text-sm font-bold text-emerald-400 mt-0.5">
-                      Lifetime
+                    <div className="text-[11px] text-slate-400">
+                      {selectedPackId === 'referral' ? 'Friends' : 'Duration'}
+                    </div>
+                    <div className="font-display font-mono-tabular text-sm font-bold text-emerald-400 mt-0.5">
+                      {selectedPackId === 'referral'
+                        ? `${referralFriendsProgress}/${REFERRAL_NFT_REQUIRED_FRIENDS}`
+                        : 'Lifetime'}
                     </div>
                   </div>
                 </div>
@@ -4952,7 +5231,7 @@ function BuildMiningApp() {
                   {selectedSheetMeta.description}
                 </p>
 
-                {/* Primary CTA Button (Free Starter Claim OR Automatic TON Payment) */}
+                {/* Primary CTA Button (Free Starter Claim OR Referral 3-Friends Claim OR Automatic TON Payment) */}
                 {selectedPackId === 'free' ? (
                   <div className="space-y-2 pt-1">
                     <button
@@ -4974,6 +5253,61 @@ function BuildMiningApp() {
                         <>
                           <Pickaxe className="w-5 h-5 shrink-0" />
                           <span>Claim Free NFT &amp; Start</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : selectedPackId === 'referral' ? (
+                  <div className="space-y-3 pt-1">
+                    {/* Live 3-Friend Progress Bar */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-medium">
+                        <span className="text-slate-400">Referral Progress</span>
+                        <span className="font-mono-tabular text-emerald-400 font-bold">
+                          {referralFriendsProgress} / {REFERRAL_NFT_REQUIRED_FRIENDS} Friends
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-all duration-500"
+                          style={{
+                            width: `${(referralFriendsProgress / REFERRAL_NFT_REQUIRED_FRIENDS) * 100}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleClaimReferralNft}
+                      disabled={hasReferralNft}
+                      className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2.5 transition-all duration-150 whitespace-nowrap ${
+                        hasReferralNft
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 cursor-default'
+                          : canClaimReferralNft
+                            ? 'bg-gradient-to-r from-[#047857] to-[#10B981] hover:from-[#065F46] hover:to-[#059669] text-white shadow-[0_8px_24px_-4px_rgba(16,185,129,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
+                            : 'bg-gradient-to-r from-[#047857] to-[#10B981] hover:from-[#065F46] hover:to-[#059669] text-white shadow-[0_8px_24px_-4px_rgba(16,185,129,0.45),inset_0_1px_0_rgba(255,255,255,0.25)] active:scale-[0.98] cursor-pointer'
+                      }`}
+                    >
+                      {hasReferralNft ? (
+                        <>
+                          <CheckCircle2 className="w-5 h-5 shrink-0" />
+                          <span>Vanguard Nexus Activated</span>
+                        </>
+                      ) : canClaimReferralNft ? (
+                        <>
+                          <Gift className="w-5 h-5 shrink-0" />
+                          <span>Claim Free NFT Now</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-5 h-5 shrink-0" />
+                          <span>
+                            Invite {REFERRAL_NFT_REQUIRED_FRIENDS - referralFriendsProgress} More{' '}
+                            {REFERRAL_NFT_REQUIRED_FRIENDS - referralFriendsProgress === 1
+                              ? 'Friend'
+                              : 'Friends'}
+                          </span>
                         </>
                       )}
                     </button>
