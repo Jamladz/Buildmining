@@ -13,6 +13,7 @@ export interface TelegramWebApp {
   initDataUnsafe: {
     query_id?: string;
     user?: TelegramWebAppUser;
+    start_param?: string;
     auth_date?: string;
     hash?: string;
   };

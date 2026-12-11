@@ -28,6 +28,12 @@ import {
   X,
   CalendarCheck2,
   Globe,
+  Copy,
+  Check,
+  Share2,
+  Gift,
+  UserPlus,
+  RefreshCw,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
@@ -35,26 +41,37 @@ import type { TelegramWebAppUser } from './types/telegram';
 import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 import {
   auth,
+  createReferralRecord,
   ensureMinerProfile,
+  fetchInvitedFriends,
   recordMinerActivity,
   updateMinerFields,
+  type CloudReferralRecord,
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 type MainTab = 'mining' | 'tasks' | 'referral' | 'nft';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
+type SheetPackId = 'free' | BoostPackId;
 
 const MINING_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const MINING_REWARD_PER_24H = 10; // Base free plan: 10 BUILD per 24 hours
 const INITIAL_USER_BALANCE = 0; // Every new user starts at 0 BUILD
 const STORAGE_KEY_MINING = 'build_mining_state_v2';
 const LEGACY_STORAGE_KEY_MINING = 'build_mining_state_v1';
+const FREE_STARTER_NFT_STORAGE_KEY = 'build_mining_nft_free_starter_v1';
 const DAILY_CHECKIN_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours in ms
 const DAILY_CHECKIN_REWARD = 1; // +1 BUILD daily check-in reward
 const STORAGE_KEY_DAILY_CHECKIN = 'build_mining_daily_checkin_v1';
 const STORAGE_KEY_TELEGRAM_TASKS = 'build_mining_telegram_tasks_v1';
 const STORAGE_KEY_WEBSITE_TASKS = 'build_mining_website_tasks_v1';
+const REFERRAL_APP_URL = 'https://t.me/Buildmining_app';
+const REFERRAL_WELCOME_REWARD = 10; // +10 BUILD for users entering via a referral link
+const STORAGE_KEY_REFERRAL_STATE = 'build_mining_referral_state_v1';
+const STORAGE_KEY_TG_FALLBACK_ID = 'build_mining_tg_fallback_id_v1';
+const SLIDER_CARD_COUNT = 4;
+const SLIDER_AUTOPLAY_MS = 4000;
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
 
 type TelegramTaskId = 'join_buildmining' | 'join_builders';
@@ -132,6 +149,21 @@ interface BoostPackMeta {
   imagePrimary: string;
   imageFallback: string;
 }
+
+const FREE_STARTER_NFT_META = {
+  title: 'Free Starter NFT',
+  speedLabel: '1x',
+  dailyYield: MINING_REWARD_PER_24H, // 10 BUILD / 24h
+  description:
+    'Collect your free Starter NFT to activate 24-hour cloud mining and earn 10 BUILD every day automatically.',
+  headerGradientClass:
+    'bg-[linear-gradient(135deg,#C2410C_0%,#EA580C_48%,#FB923C_100%)]',
+  isLightHeader: false,
+  particleType: 'stars' as const,
+  particleColorClass: 'text-orange-100 drop-shadow-[0_0_8px_rgba(254,215,170,0.95)]',
+  imagePrimary: APP_IMAGES.nftFreeStarter.primary,
+  imageFallback: APP_IMAGES.nftFreeStarter.fallback,
+};
 
 const NFT_BOOST_PACK_CONFIG: Record<BoostPackId, BoostPackMeta> = {
   1: {
@@ -305,9 +337,88 @@ function shortenTonAddress(address: string): string {
   return `${address.slice(0, 4)}...${address.slice(-4)}`;
 }
 
+function getOrCreateFallbackTelegramId(): string {
+  if (typeof window === 'undefined') return '1000000001';
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY_TG_FALLBACK_ID);
+    if (stored && /^\d{6,20}$/.test(stored)) {
+      return stored;
+    }
+    const generated = String(1000000000 + Math.floor(Math.random() * 8999999999));
+    localStorage.setItem(STORAGE_KEY_TG_FALLBACK_ID, generated);
+    return generated;
+  } catch {
+    return '1000000001';
+  }
+}
+
+function getIncomingReferrerTgId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const webApp = window.Telegram?.WebApp;
+  const candidates: (string | null | undefined)[] = [
+    webApp?.initDataUnsafe?.start_param,
+    new URLSearchParams(window.location.search).get('tgWebAppStartParam'),
+    new URLSearchParams(window.location.search).get('startapp'),
+  ];
+
+  if (webApp?.initData) {
+    try {
+      candidates.push(new URLSearchParams(webApp.initData).get('start_param'));
+    } catch {
+      // ignore parse errors
+    }
+  }
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const match = raw.trim().match(/^ref_tg_(\d{1,20})$/);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+function getInitialsFromName(name: string): string {
+  const cleaned = name.replace(/^@/, '').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${Array.from(parts[0])[0] || ''}${Array.from(parts[1])[0] || ''}`.toUpperCase();
+  }
+  return Array.from(cleaned).slice(0, 2).join('').toUpperCase() || 'TG';
+}
+
+interface ReferralPersistedState {
+  referredBy: string | null;
+  bonusClaimed: boolean;
+}
+
 function BuildMiningApp() {
   const [activeTab, setActiveTab] = useState<MainTab>('mining');
   const [tgUser, setTgUser] = useState<TelegramWebAppUser | null>(() => getOfficialTelegramUser());
+  const [referralLogoError, setReferralLogoError] = useState(false);
+  const [referralLogoUseFallback, setReferralLogoUseFallback] = useState(false);
+  const [referralBadgeError, setReferralBadgeError] = useState(false);
+  const [referralBadgeUseFallback, setReferralBadgeUseFallback] = useState(false);
+  const [referralLinkCopied, setReferralLinkCopied] = useState(false);
+  const [referralState, setReferralState] = useState<ReferralPersistedState>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_REFERRAL_STATE);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          referredBy: typeof parsed.referredBy === 'string' ? parsed.referredBy : null,
+          bonusClaimed: Boolean(parsed.bonusClaimed),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { referredBy: null, bonusClaimed: false };
+  });
+  const [invitedFriends, setInvitedFriends] = useState<CloudReferralRecord[]>([]);
+  const [loadingReferrals, setLoadingReferrals] = useState(false);
+  const referralProcessedRef = useRef(false);
   const [avatarError, setAvatarError] = useState(false);
   const [topIcon1Error, setTopIcon1Error] = useState(false);
   const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
@@ -327,6 +438,15 @@ function BuildMiningApp() {
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
   const [nftImgError, setNftImgError] = useState(false);
   const [nftImgUseFallback, setNftImgUseFallback] = useState(false);
+  const [freeStarterImgError, setFreeStarterImgError] = useState(false);
+  const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
+  const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(FREE_STARTER_NFT_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [boostPack1ImgError, setBoostPack1ImgError] = useState(false);
   const [boostPack1ImgUseFallback, setBoostPack1ImgUseFallback] = useState(false);
   const [boostPack2ImgError, setBoostPack2ImgError] = useState(false);
@@ -356,11 +476,30 @@ function BuildMiningApp() {
   const [payingPackId, setPayingPackId] = useState<BoostPackId | null>(null);
   const [pendingPaymentPackId, setPendingPaymentPackId] = useState<BoostPackId | null>(null);
   const [packErrors, setPackErrors] = useState<Partial<Record<BoostPackId, string>>>({});
-  const [selectedPackId, setSelectedPackId] = useState<BoostPackId | null>(null);
+  const [selectedPackId, setSelectedPackId] = useState<SheetPackId | null>(null);
   const [sheetImgError, setSheetImgError] = useState(false);
   const [sheetImgUseFallback, setSheetImgUseFallback] = useState(false);
   const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
-  const sliderRef = useRef<HTMLDivElement | null>(null);
+  const [sliderDragOffset, setSliderDragOffset] = useState<number>(0);
+  const [isSliderDragging, setIsSliderDragging] = useState<boolean>(false);
+  const [isSliderHovered, setIsSliderHovered] = useState<boolean>(false);
+  const [sliderCycleKey, setSliderCycleKey] = useState<number>(0);
+  const sliderDragRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    startTime: number;
+    isHorizontal: boolean;
+    moved: boolean;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    isHorizontal: false,
+    moved: false,
+  });
+  const suppressCardClickRef = useRef<boolean>(false);
 
   // TON Connect hooks
   const [tonConnectUI] = useTonConnectUI();
@@ -502,6 +641,27 @@ function BuildMiningApp() {
     return () => unsubscribe();
   }, []);
 
+  const myTelegramId = useMemo(
+    () => (tgUser?.id ? String(tgUser.id) : getOrCreateFallbackTelegramId()),
+    [tgUser?.id]
+  );
+
+  const uniqueReferralLink = `${REFERRAL_APP_URL}?startapp=ref_tg_${myTelegramId}`;
+  const telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(
+    uniqueReferralLink
+  )}&text=${encodeURIComponent(
+    'Join Build Mining via my invite link and get +10 BUILD instantly!'
+  )}`;
+
+  const myDisplayName = useMemo(() => {
+    if (tgUser) {
+      const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ').trim();
+      if (fullName) return fullName;
+      if (tgUser.username) return `@${tgUser.username}`;
+    }
+    return firebaseUser?.displayName || 'Telegram Miner';
+  }, [tgUser, firebaseUser?.displayName]);
+
   // Hydrate Firestore miner profile once on sign-in (single quota-efficient getDoc read)
   useEffect(() => {
     const uid = firebaseUser?.uid;
@@ -515,11 +675,16 @@ function BuildMiningApp() {
         const tgHandle = tgUser?.username
           ? `@${tgUser.username}`
           : tgUser?.first_name || '';
-        const initialProfile = await ensureMinerProfile(uid, tgHandle, userFriendlyAddress || '');
+        const initialProfile = await ensureMinerProfile(
+          uid,
+          tgHandle,
+          userFriendlyAddress || '',
+          myTelegramId
+        );
         if (cancelled || !initialProfile) return;
 
         // Seed metadata fingerprint from cloud doc so we skip no-op writes on mount
-        lastSyncedMetaRef.current = `${uid}|${initialProfile.telegramUsername}|${initialProfile.tonWallet}`;
+        lastSyncedMetaRef.current = `${uid}|${initialProfile.telegramUsername}|${initialProfile.telegramId}|${initialProfile.tonWallet}`;
 
         setMiningState({
           baseBalance: initialProfile.baseBalance,
@@ -548,6 +713,22 @@ function BuildMiningApp() {
           4: initialProfile.boostPack4,
           5: initialProfile.boostPack5,
         });
+        const cloudFreeStarter =
+          initialProfile.freeStarterNft || initialProfile.miningStartTime > 0;
+        setHasFreeStarterNft(cloudFreeStarter);
+        if (cloudFreeStarter) {
+          try {
+            localStorage.setItem(FREE_STARTER_NFT_STORAGE_KEY, 'true');
+          } catch {
+            // ignore storage errors
+          }
+        }
+        if (initialProfile.referralBonusClaimed) {
+          setReferralState({
+            referredBy: initialProfile.referredBy || null,
+            bonusClaimed: true,
+          });
+        }
         setCloudProfileReady(true);
       } catch {
         // errors are logged by handleFirestoreError
@@ -561,23 +742,150 @@ function BuildMiningApp() {
     };
   }, [authReady, firebaseUser?.uid]);
 
-  // Sync non-sensitive profile metadata (Telegram handle & TON wallet) ONLY after cloud doc exists and values actually change
+  // Sync non-sensitive profile metadata (Telegram handle, Telegram ID & TON wallet) ONLY after cloud doc exists and values actually change
   useEffect(() => {
     const uid = firebaseUser?.uid;
     if (!authReady || !uid || !cloudProfileReady) return;
     const tgHandle = tgUser?.username ? `@${tgUser.username}` : '';
     const tonAddr = userFriendlyAddress || '';
-    const fingerprint = `${uid}|${tgHandle}|${tonAddr}`;
+    const fingerprint = `${uid}|${tgHandle}|${myTelegramId}|${tonAddr}`;
     if (lastSyncedMetaRef.current === fingerprint) return;
     lastSyncedMetaRef.current = fingerprint;
 
     void updateMinerFields(uid, {
       telegramUsername: tgHandle,
+      telegramId: myTelegramId,
       tonWallet: tonAddr,
     }).catch(() => {
       // handled cleanly by handleFirestoreError logging
     });
-  }, [authReady, cloudProfileReady, firebaseUser?.uid, tgUser?.username, userFriendlyAddress]);
+  }, [
+    authReady,
+    cloudProfileReady,
+    firebaseUser?.uid,
+    tgUser?.username,
+    myTelegramId,
+    userFriendlyAddress,
+  ]);
+
+  // Persist referral state to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_REFERRAL_STATE, JSON.stringify(referralState));
+    } catch {
+      // ignore storage errors
+    }
+  }, [referralState]);
+
+  // Credit +10 BUILD automatically to users entering through a valid referral link (?startapp=ref_tg_<ID>)
+  useEffect(() => {
+    if (!authReady) return;
+    if (firebaseUser && !cloudProfileReady) return;
+    if (referralProcessedRef.current || referralState.bonusClaimed) return;
+
+    const incomingReferrerId = getIncomingReferrerTgId();
+    if (!incomingReferrerId || incomingReferrerId === myTelegramId) return;
+
+    referralProcessedRef.current = true;
+    const nextBalance = Number((miningState.baseBalance + REFERRAL_WELCOME_REWARD).toFixed(4));
+
+    setMiningState((prev) => ({
+      ...prev,
+      baseBalance: Number((prev.baseBalance + REFERRAL_WELCOME_REWARD).toFixed(4)),
+    }));
+    setReferralState({
+      referredBy: incomingReferrerId,
+      bonusClaimed: true,
+    });
+
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    if (uid) {
+      void updateMinerFields(uid, {
+        baseBalance: nextBalance,
+        referredBy: incomingReferrerId,
+        referralBonusClaimed: true,
+      })
+        .then(() =>
+          Promise.all([
+            createReferralRecord(uid, {
+              referrerTgId: incomingReferrerId,
+              inviteeTgId: myTelegramId,
+              inviteeName: myDisplayName,
+              inviteeUsername: tgUser?.username ? `@${tgUser.username}` : '',
+            }),
+            recordMinerActivity(
+              uid,
+              'referral_bonus',
+              REFERRAL_WELCOME_REWARD,
+              'Referral Welcome Bonus'
+            ),
+          ])
+        )
+        .catch(() => {});
+    }
+  }, [
+    authReady,
+    cloudProfileReady,
+    firebaseUser,
+    myTelegramId,
+    myDisplayName,
+    tgUser?.username,
+    referralState.bonusClaimed,
+    miningState.baseBalance,
+  ]);
+
+  const refreshInvitedFriends = useCallback(async () => {
+    if (!cloudProfileReady || !firebaseUser?.uid || !myTelegramId) return;
+    setLoadingReferrals(true);
+    try {
+      const records = await fetchInvitedFriends(myTelegramId);
+      setInvitedFriends(records);
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingReferrals(false);
+    }
+  }, [cloudProfileReady, firebaseUser?.uid, myTelegramId]);
+
+  useEffect(() => {
+    if (activeTab !== 'referral' || !cloudProfileReady || !firebaseUser?.uid) return;
+    void refreshInvitedFriends();
+  }, [activeTab, cloudProfileReady, firebaseUser?.uid, refreshInvitedFriends]);
+
+  const handleCopyReferralLink = async () => {
+    triggerHaptic('medium');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(uniqueReferralLink);
+      } else {
+        const tempInput = document.createElement('textarea');
+        tempInput.value = uniqueReferralLink;
+        tempInput.style.position = 'fixed';
+        tempInput.style.opacity = '0';
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        document.execCommand('copy');
+        document.body.removeChild(tempInput);
+      }
+      setReferralLinkCopied(true);
+      window.setTimeout(() => setReferralLinkCopied(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleShareReferralLink = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    triggerHaptic('medium');
+    const webApp = window.Telegram?.WebApp;
+    if (webApp?.openTelegramLink) {
+      event.preventDefault();
+      try {
+        webApp.openTelegramLink(telegramShareUrl);
+      } catch {
+        // fallback ignored
+      }
+    }
+  };
 
   // Save mining state to localStorage
   useEffect(() => {
@@ -622,6 +930,121 @@ function BuildMiningApp() {
     }, 250);
     return () => clearInterval(interval);
   }, []);
+
+  const isSliderPaused =
+    activeTab !== 'mining' ||
+    isSliderDragging ||
+    isSliderHovered ||
+    selectedPackId !== null;
+
+  // Automatic 4-second smooth slider cycling on Mining tab
+  useEffect(() => {
+    if (isSliderPaused) return;
+    const timer = window.setTimeout(() => {
+      setActiveCardIndex((prev) => (prev + 1) % SLIDER_CARD_COUNT);
+    }, SLIDER_AUTOPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [activeCardIndex, isSliderPaused, sliderCycleKey]);
+
+  const goToSlide = (targetIndex: number) => {
+    const normalized =
+      ((targetIndex % SLIDER_CARD_COUNT) + SLIDER_CARD_COUNT) % SLIDER_CARD_COUNT;
+    setActiveCardIndex(normalized);
+    setSliderCycleKey((prev) => prev + 1);
+  };
+
+  const handleSliderPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    sliderDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startTime: Date.now(),
+      isHorizontal: false,
+      moved: false,
+    };
+  };
+
+  const handleSliderPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sliderDragRef.current;
+    if (drag.pointerId !== event.pointerId) return;
+
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+
+    if (!drag.isHorizontal) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        // Vertical scroll intent: release horizontal swipe tracking
+        drag.pointerId = null;
+        return;
+      }
+      drag.isHorizontal = true;
+      drag.moved = true;
+      setIsSliderDragging(true);
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // ignore pointer capture issues
+      }
+    }
+
+    // Apply tactile rubber-band resistance at first/last edges
+    const isAtEdge =
+      (activeCardIndex === 0 && dx > 0) ||
+      (activeCardIndex === SLIDER_CARD_COUNT - 1 && dx < 0);
+    setSliderDragOffset(isAtEdge ? dx * 0.32 : dx);
+  };
+
+  const finishSliderDrag = (event: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const drag = sliderDragRef.current;
+    if (drag.pointerId !== event.pointerId) return;
+
+    const dx = event.clientX - drag.startX;
+    const elapsed = Math.max(1, Date.now() - drag.startTime);
+    const velocity = Math.abs(dx) / elapsed;
+    const wasHorizontal = drag.isHorizontal;
+    const hadMoved = drag.moved;
+
+    drag.pointerId = null;
+    drag.isHorizontal = false;
+    drag.moved = false;
+
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (wasHorizontal) {
+      setIsSliderDragging(false);
+      setSliderDragOffset(0);
+
+      if (!cancelled) {
+        const shouldAdvance = dx <= -42 || (dx < -18 && velocity > 0.35);
+        const shouldRetreat = dx >= 42 || (dx > 18 && velocity > 0.35);
+
+        if (shouldAdvance) {
+          triggerHaptic('light');
+          goToSlide(activeCardIndex + 1);
+        } else if (shouldRetreat) {
+          triggerHaptic('light');
+          goToSlide(activeCardIndex - 1);
+        } else {
+          setSliderCycleKey((prev) => prev + 1);
+        }
+      }
+    }
+
+    if (hadMoved) {
+      suppressCardClickRef.current = true;
+      window.setTimeout(() => {
+        suppressCardClickRef.current = false;
+      }, 140);
+    }
+  };
 
   const effectiveRewardPer24h =
     MINING_REWARD_PER_24H +
@@ -673,7 +1096,59 @@ function BuildMiningApp() {
     }
   };
 
+  const isMiningUnlocked =
+    hasFreeStarterNft ||
+    miningState.miningStartTime !== null ||
+    activeBoostPacks[1] ||
+    activeBoostPacks[2] ||
+    activeBoostPacks[3] ||
+    activeBoostPacks[4] ||
+    activeBoostPacks[5];
+
+  const handleClaimFreeStarterNft = () => {
+    if (hasFreeStarterNft) return;
+    triggerHaptic('heavy');
+    const currentTime = Date.now();
+    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
+    const shouldStartMining = !miningState.miningStartTime;
+
+    setHasFreeStarterNft(true);
+    try {
+      localStorage.setItem(FREE_STARTER_NFT_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+
+    if (shouldStartMining) {
+      setMiningState((prev) => ({
+        ...prev,
+        miningStartTime: currentTime,
+      }));
+      setNow(currentTime);
+    }
+
+    if (uid) {
+      const fieldsToUpdate = shouldStartMining
+        ? { freeStarterNft: true, miningStartTime: currentTime }
+        : { freeStarterNft: true };
+      void updateMinerFields(uid, fieldsToUpdate)
+        .then(() =>
+          recordMinerActivity(uid, 'free_nft_claim', MINING_REWARD_PER_24H, 'Free Starter NFT')
+        )
+        .catch(() => {});
+    }
+  };
+
   const handleMiningAction = () => {
+    if (!isMiningUnlocked && !miningState.miningStartTime) {
+      triggerHaptic('medium');
+      setActiveTab('nft');
+      setSheetImgError(false);
+      setSheetImgUseFallback(false);
+      setSelectedPackId('free');
+      return;
+    }
+
     triggerHaptic('heavy');
     const currentTime = Date.now();
     const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
@@ -961,11 +1436,13 @@ function BuildMiningApp() {
     return () => unsubscribe();
   }, [tonConnectUI]);
 
-  const openBoostPackSheet = (packId: BoostPackId) => {
+  const openBoostPackSheet = (packId: SheetPackId) => {
     triggerHaptic('light');
     setSheetImgError(false);
     setSheetImgUseFallback(false);
-    setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
+    if (packId !== 'free') {
+      setPackErrors((prev) => ({ ...prev, [packId]: undefined }));
+    }
     setSelectedPackId(packId);
   };
 
@@ -985,7 +1462,12 @@ function BuildMiningApp() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedPackId, closeBoostPackSheet]);
 
-  const selectedPack = selectedPackId ? NFT_BOOST_PACK_CONFIG[selectedPackId] : null;
+  const selectedPaidPack =
+    selectedPackId !== null && selectedPackId !== 'free'
+      ? NFT_BOOST_PACK_CONFIG[selectedPackId]
+      : null;
+  const selectedSheetMeta =
+    selectedPackId === 'free' ? FREE_STARTER_NFT_META : selectedPaidPack;
 
   const officialUsername = tgUser?.username
     ? `@${tgUser.username}`
@@ -998,7 +1480,7 @@ function BuildMiningApp() {
   return (
     <div className="min-h-screen bg-[#05080f] text-slate-100 flex flex-col justify-between selection:bg-amber-500/30 selection:text-amber-200">
       {/* Main Responsive Shell: Mobile-native feel on phones, centered high-craft frame on larger screens */}
-      <div className="w-full max-w-md mx-auto min-h-screen flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative pt-14 pb-20 overflow-x-clip shadow-[0_0_80px_rgba(0,0,0,0.85)]">
+      <div className="w-full max-w-md mx-auto min-h-screen flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative pt-14 pb-24 overflow-x-clip shadow-[0_0_80px_rgba(0,0,0,0.85)]">
         {/* Subtle Ambient Background Lighting */}
         <div
           aria-hidden="true"
@@ -1171,200 +1653,216 @@ function BuildMiningApp() {
         <main className="relative z-10 flex-1 flex flex-col px-4 py-4">
           {activeTab === 'mining' && (
             <div className="flex-1 flex flex-col items-center justify-between gap-4">
-              {/* 1. DISPLAY CARDS SLIDER AT THE TOP BEFORE THE LOGO */}
+              {/* 1. PRO SMOOTH AUTO-PLAY DISPLAY CARDS SLIDER (4-SECOND INTERVAL) */}
               <section
                 aria-label="Display Cards Slider"
-                className="w-full space-y-1.5"
+                aria-roledescription="carousel"
+                onMouseEnter={() => setIsSliderHovered(true)}
+                onMouseLeave={() => setIsSliderHovered(false)}
+                className="w-full space-y-2"
               >
                 <div
-                  ref={sliderRef}
-                  onScroll={() => {
-                    const container = sliderRef.current;
-                    if (!container) return;
-                    const containerRect = container.getBoundingClientRect();
-                    const containerCenter = containerRect.left + containerRect.width / 2;
-                    let closestIdx = 0;
-                    let minDistance = Infinity;
-                    Array.from(container.children).forEach((child, idx) => {
-                      const rect = child.getBoundingClientRect();
-                      const childCenter = rect.left + rect.width / 2;
-                      const dist = Math.abs(containerCenter - childCenter);
-                      if (dist < minDistance) {
-                        minDistance = dist;
-                        closestIdx = idx;
-                      }
-                    });
-                    if (closestIdx !== activeCardIndex) {
-                      setActiveCardIndex(closestIdx);
-                    }
-                  }}
-                  className="w-full flex items-stretch gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth no-scrollbar touch-pan-x pt-7 pb-1.5"
+                  onPointerDown={handleSliderPointerDown}
+                  onPointerMove={handleSliderPointerMove}
+                  onPointerUp={(e) => finishSliderDrag(e, false)}
+                  onPointerCancel={(e) => finishSliderDrag(e, true)}
+                  className="w-full overflow-hidden pt-7 pb-1.5 select-none touch-pan-y cursor-grab active:cursor-grabbing"
                 >
-                  {/* Card 1: Telegram Blue — Buy NFT Card to Boost Mining + Buy Now with Arrow + Unframed Top-Breakout Transparent Image */}
                   <div
-                    onClick={() => {
-                      triggerHaptic('medium');
-                      setActiveCardIndex(0);
-                      setActiveTab('nft');
+                    className={`flex will-change-transform ${
+                      isSliderDragging
+                        ? 'transition-none'
+                        : 'transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+                    }`}
+                    style={{
+                      transform: `translate3d(calc(-${activeCardIndex * 100}% + ${sliderDragOffset}px), 0, 0)`,
                     }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setActiveTab('nft');
-                      }
-                    }}
-                    className="group relative overflow-visible w-full shrink-0 snap-center min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#0077B5_0%,#0098EA_52%,#29B6F6_100%)] border border-sky-200/35 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
                   >
-                    {/* White Stars Background Layer */}
+                    {/* Slide 1: Telegram Blue — Buy NFT Card to Boost Mining + Buy Now with Arrow + Unframed Top-Breakout Transparent Image */}
                     <div
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                      className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        activeCardIndex === 0
+                          ? 'scale-100 opacity-100'
+                          : 'scale-[0.95] opacity-60'
+                      }`}
                     >
-                      {/* Subtle glossy top-left sheen */}
-                      <div className="absolute -top-12 -left-12 w-40 h-40 rounded-full bg-white/15 blur-2xl" />
-                      {/* 4-Point & 5-Point White Stars across the card */}
-                      <svg
-                        className="absolute top-2.5 left-3 w-3.5 h-3.5 text-white/75 drop-shadow-[0_0_4px_rgba(255,255,255,0.6)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute top-4 left-[38%] w-4 h-4 text-white/90 drop-shadow-[0_0_6px_rgba(255,255,255,0.8)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute bottom-3 left-[46%] w-3 h-3 text-white/80 drop-shadow-[0_0_5px_rgba(255,255,255,0.7)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
-                      </svg>
-                      <svg
-                        className="absolute top-2.5 right-[34%] w-5 h-5 text-white/95 drop-shadow-[0_0_8px_rgba(255,255,255,0.85)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute bottom-4 right-[30%] w-3.5 h-3.5 text-white/85 drop-shadow-[0_0_5px_rgba(255,255,255,0.7)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute top-1/2 left-[24%] w-2.5 h-2.5 text-white/70"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
-                      </svg>
-                      <svg
-                        className="absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/75"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute top-3 right-3 w-4 h-4 text-white/90 drop-shadow-[0_0_6px_rgba(255,255,255,0.8)]"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
-                      </svg>
-                      <svg
-                        className="absolute bottom-2.5 right-4 w-3 h-3 text-white/85"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                      >
-                        <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
-                      </svg>
-                    </div>
-
-                    {/* Left Content: Heading + "Buy Now" with Arrow */}
-                    <div className="flex flex-col justify-between items-start space-y-2.5 text-left flex-1 min-w-0 z-10 pr-32 sm:pr-36">
-                      <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
-                        Buy NFT Card to Boost Mining
-                      </h3>
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0077B5] bg-white hover:bg-sky-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
-                        <span>Buy Now</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
-                      </span>
-                    </div>
-
-                    {/* Side Unframed Transparent Image: Larger and breaking out above the top edge of the card */}
-                    <div className="absolute -top-7 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
-                      {!nftImgError ? (
-                        <img
-                          src={
-                            nftImgUseFallback
-                              ? APP_IMAGES.nftBoosterCard.fallback
-                              : APP_IMAGES.nftBoosterCard.primary
+                      <div
+                        onClick={() => {
+                          if (suppressCardClickRef.current) return;
+                          triggerHaptic('medium');
+                          setActiveCardIndex(0);
+                          setActiveTab('nft');
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveTab('nft');
                           }
-                          alt="NFT Mining Booster Card"
-                          referrerPolicy="no-referrer"
-                          onError={() => {
-                            if (!nftImgUseFallback) {
-                              setNftImgUseFallback(true);
-                            } else {
-                              setNftImgError(true);
-                            }
-                          }}
-                          className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
-                        />
-                      ) : (
-                        <Gem className="w-16 h-16 text-amber-300 drop-shadow-md" />
-                      )}
-                    </div>
-                  </div>
+                        }}
+                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#0077B5_0%,#0098EA_52%,#29B6F6_100%)] border border-sky-200/35 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                      >
+                        {/* White Stars Background Layer */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                        >
+                          {/* Subtle glossy top-left sheen */}
+                          <div className="absolute -top-12 -left-12 w-40 h-40 rounded-full bg-white/15 blur-2xl" />
+                          {/* 4-Point & 5-Point White Stars across the card */}
+                          <svg
+                            className="animate-star-twinkle-1 absolute top-2.5 left-3 w-3.5 h-3.5 text-white/85 drop-shadow-[0_0_4px_rgba(255,255,255,0.7)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute top-4 left-[38%] w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-3 absolute bottom-3 left-[46%] w-3 h-3 text-white/85 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-4 absolute top-2.5 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-6 absolute top-1/2 left-[24%] w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute top-3 right-3 w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-1 absolute bottom-2.5 right-4 w-3 h-3 text-white/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                        </div>
 
-                  {/* Cards 2, 3, 4: Sleek Glassmorphic Empty Display Cards ready for upcoming content */}
-                  {[1, 2, 3].map((cardIdx) => (
-                    <div
-                      key={cardIdx}
-                      className="w-full shrink-0 snap-center min-h-[118px] rounded-2xl bg-gradient-to-b from-white/[0.04] to-white/[0.015] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] p-4 flex flex-col justify-between transition-colors"
-                    />
-                  ))}
+                        {/* Left Content: Heading + "Buy Now" with Arrow */}
+                        <div className="flex flex-col justify-between items-start space-y-2.5 text-left flex-1 min-w-0 z-10 pr-32 sm:pr-36">
+                          <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                            Buy NFT Card to Boost Mining
+                          </h3>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0077B5] bg-white hover:bg-sky-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
+                            <span>Buy Now</span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
+
+                        {/* Side Unframed Transparent Image: Larger and breaking out above the top edge of the card */}
+                        <div className="absolute -top-7 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                          {!nftImgError ? (
+                            <img
+                              src={
+                                nftImgUseFallback
+                                  ? APP_IMAGES.nftBoosterCard.fallback
+                                  : APP_IMAGES.nftBoosterCard.primary
+                              }
+                              alt="NFT Mining Booster Card"
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                if (!nftImgUseFallback) {
+                                  setNftImgUseFallback(true);
+                                } else {
+                                  setNftImgError(true);
+                                }
+                              }}
+                              className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <Gem className="w-16 h-16 text-amber-300 drop-shadow-md" />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Slides 2, 3, 4: Sleek Glassmorphic Empty Display Cards ready for upcoming content */}
+                    {[1, 2, 3].map((cardIdx) => (
+                      <div
+                        key={cardIdx}
+                        className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                          activeCardIndex === cardIdx
+                            ? 'scale-100 opacity-100'
+                            : 'scale-[0.95] opacity-60'
+                        }`}
+                      >
+                        <div className="w-full min-h-[118px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] p-4 flex flex-col justify-between transition-colors" />
+                      </div>
+                    ))}
+                  </div>
                 </div>
 
-                {/* Interactive Slider Pagination Indicators */}
+                {/* Interactive Slider Pagination Indicators with Animated 4s Progress Bar */}
                 <div className="flex items-center justify-center gap-1.5">
-                  {[0, 1, 2, 3].map((cardIdx) => (
-                    <button
-                      key={cardIdx}
-                      type="button"
-                      aria-label={`Card ${cardIdx + 1}`}
-                      onClick={() => {
-                        triggerHaptic('light');
-                        setActiveCardIndex(cardIdx);
-                        const container = sliderRef.current;
-                        const targetCard = container?.children[cardIdx] as HTMLElement | undefined;
-                        targetCard?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'nearest',
-                          inline: 'center',
-                        });
-                      }}
-                      className="min-w-[26px] min-h-[24px] flex items-center justify-center cursor-pointer focus:outline-none"
-                    >
-                      <span
-                        className={`h-1.5 rounded-full transition-all duration-200 ${
-                          activeCardIndex === cardIdx
-                            ? 'w-6 bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.5)]'
-                            : 'w-2 bg-slate-700/90 hover:bg-slate-500'
-                        }`}
-                      />
-                    </button>
-                  ))}
+                  {[0, 1, 2, 3].map((cardIdx) => {
+                    const isActive = activeCardIndex === cardIdx;
+                    return (
+                      <button
+                        key={cardIdx}
+                        type="button"
+                        aria-label={`Card ${cardIdx + 1}`}
+                        aria-current={isActive ? 'true' : 'false'}
+                        onClick={() => {
+                          triggerHaptic('light');
+                          goToSlide(cardIdx);
+                        }}
+                        className="min-w-[26px] min-h-[24px] flex items-center justify-center cursor-pointer focus:outline-none"
+                      >
+                        {isActive ? (
+                          <span className="relative w-8 h-1.5 rounded-full bg-white/15 overflow-hidden shadow-[0_0_10px_rgba(251,191,36,0.35)] transition-all duration-300">
+                            <span
+                              key={`${activeCardIndex}-${sliderCycleKey}`}
+                              className="block w-full h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-300 animate-slider-progress"
+                              style={{
+                                animationPlayState: isSliderPaused ? 'paused' : 'running',
+                              }}
+                            />
+                          </span>
+                        ) : (
+                          <span className="w-2 h-1.5 rounded-full bg-slate-700/90 hover:bg-slate-500 transition-all duration-300" />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
 
@@ -1434,6 +1932,8 @@ function BuildMiningApp() {
                     ? `Session Earned: +${miningMetrics.earnedThisSession.toFixed(4)} BUILD`
                     : miningMetrics.isCompleted
                     ? `Cycle Completed · Claim +${effectiveRewardPer24h} BUILD`
+                    : !isMiningUnlocked
+                    ? 'Claim Free Starter NFT to Begin Mining'
                     : '24-Hour Cloud Mining Ready'}
                 </p>
               </div>
@@ -1449,6 +1949,8 @@ function BuildMiningApp() {
                       ? 'bg-white/[0.04] text-slate-100 border border-amber-500/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] cursor-default'
                       : miningMetrics.isCompleted
                       ? 'bg-gradient-to-b from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 text-slate-950 shadow-[0_8px_24px_-4px_rgba(16,185,129,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] active:scale-[0.98] cursor-pointer'
+                      : !isMiningUnlocked
+                      ? 'bg-gradient-to-b from-orange-400 to-orange-500 hover:from-orange-300 hover:to-orange-400 text-slate-950 shadow-[0_8px_24px_-4px_rgba(234,88,12,0.5),inset_0_1px_0_rgba(255,255,255,0.45)] active:scale-[0.98] cursor-pointer'
                       : 'bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 shadow-[0_8px_24px_-4px_rgba(245,158,11,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] active:scale-[0.98] cursor-pointer'
                   }`}
                 >
@@ -1467,6 +1969,11 @@ function BuildMiningApp() {
                     <>
                       <CheckCircle2 className="w-5 h-5 shrink-0" />
                       <span>Claim &amp; Start New 24h Cycle</span>
+                    </>
+                  ) : !isMiningUnlocked ? (
+                    <>
+                      <Gem className="w-5 h-5 shrink-0" />
+                      <span>Claim Free NFT to Start</span>
                     </>
                   ) : (
                     <>
@@ -1751,18 +2258,481 @@ function BuildMiningApp() {
             </section>
           )}
 
+          {/* REFERRAL PAGE: Blue Starfield Upper Hero + Rounded App-Colored Lower Friends & Invite Section */}
           {activeTab === 'referral' && (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-16">
-              {/* Intentionally left empty per user request */}
-            </div>
+            <section
+              aria-label="Referral System"
+              className="flex-1 flex flex-col -mx-4 -mt-4 -mb-4"
+            >
+              {/* UPPER SECTION: Rich Blue Gradient + Harmonious Twinkling White Stars + Centered Logo & +10 BUILD Emblem */}
+              <div className="relative overflow-hidden px-5 pt-7 pb-12 flex flex-col items-center text-center bg-[linear-gradient(135deg,#005B99_0%,#0088CC_48%,#22B3F4_100%)]">
+                {/* Harmonious Twinkling White Stars Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-white/15 blur-3xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-5 left-6 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-8 right-8 w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute top-20 left-12 w-3 h-3 text-white/90 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-24 right-14 w-3.5 h-3.5 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-16 left-8 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute bottom-14 right-7 w-3.5 h-3.5 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-14 left-[28%] w-2.5 h-2.5 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-12 right-[28%] w-2.5 h-2.5 text-white/90"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-20 left-[22%] w-2.5 h-2.5 text-white/80"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute bottom-20 right-[22%] w-3 h-3 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                </div>
+
+                {/* Centered Referral Hero Logo */}
+                <div className="relative z-10 w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center">
+                  {!referralLogoError ? (
+                    <img
+                      src={
+                        referralLogoUseFallback
+                          ? APP_IMAGES.referralLogo.fallback
+                          : APP_IMAGES.referralLogo.primary
+                      }
+                      alt="Build Mining Referral Logo"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!referralLogoUseFallback) {
+                          setReferralLogoUseFallback(true);
+                        } else {
+                          setReferralLogoError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_16px_28px_rgba(0,0,0,0.4)] select-none"
+                    />
+                  ) : (
+                    <div className="relative w-24 h-24 rounded-[28px] bg-white/18 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[0_16px_36px_rgba(0,48,88,0.45),inset_0_1px_1px_rgba(255,255,255,0.5)]">
+                      <Users className="w-12 h-12 text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.3)]" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Hero Title & Subtitle */}
+                <h1 className="relative z-10 font-display text-2xl font-bold text-white tracking-tight mt-3 drop-shadow-sm">
+                  Invite Friends
+                </h1>
+                <p className="relative z-10 text-xs text-sky-50/90 mt-1 max-w-[260px] leading-relaxed">
+                  Share your unique Telegram link — everyone who joins gets an instant welcome reward
+                </p>
+
+                {/* Dedicated +10 BUILD Reward Emblem */}
+                <div className="relative z-10 mt-4 inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-slate-950/30 backdrop-blur-md border border-white/30 shadow-[0_10px_24px_-6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.3)]">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(245,158,11,0.45)] overflow-hidden">
+                    {!referralBadgeError ? (
+                      <img
+                        src={
+                          referralBadgeUseFallback
+                            ? APP_IMAGES.referralRewardBadge.fallback
+                            : APP_IMAGES.referralRewardBadge.primary
+                        }
+                        alt="+10 BUILD Bonus Emblem"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          if (!referralBadgeUseFallback) {
+                            setReferralBadgeUseFallback(true);
+                          } else {
+                            setReferralBadgeError(true);
+                          }
+                        }}
+                        className="w-6 h-6 object-contain select-none"
+                      />
+                    ) : (
+                      <Gift className="w-4 h-4 text-slate-950" />
+                    )}
+                  </div>
+                  <div className="text-left leading-tight">
+                    <div className="font-mono-tabular text-sm font-extrabold text-amber-300">
+                      +{REFERRAL_WELCOME_REWARD} BUILD
+                    </div>
+                    <div className="text-[11px] font-medium text-white/90">
+                      Link Join Bonus
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* LOWER SECTION: App Dark Background with Rounded Top Corners, Unique Link & Referred Friends List */}
+              <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-4 pt-5 pb-6 space-y-5 shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
+                {/* Welcome Bonus Claimed Notice (for users who joined via a referral link) */}
+                {referralState.bonusClaimed && (
+                  <div className="rounded-2xl bg-emerald-500/10 border border-emerald-400/30 px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-display text-xs font-bold text-emerald-200 truncate">
+                          Referral Welcome Bonus Claimed
+                        </p>
+                        <p className="text-[11px] text-emerald-300/80 truncate">
+                          Joined via invite link
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono-tabular text-xs font-bold text-amber-300 shrink-0">
+                      +{REFERRAL_WELCOME_REWARD} BUILD
+                    </span>
+                  </div>
+                )}
+
+                {/* Unique Referral Link Box & Actions */}
+                <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-xs font-semibold text-slate-300">
+                      Your Referral Link
+                    </span>
+                    <span className="font-mono-tabular text-[11px] text-sky-400/90">
+                      ID: {myTelegramId}
+                    </span>
+                  </div>
+
+                  <div className="rounded-xl bg-[#05080f] border border-white/[0.07] px-3 py-2.5 flex items-center justify-between gap-2">
+                    <span className="font-mono-tabular text-xs text-slate-200 truncate select-all">
+                      {uniqueReferralLink}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <a
+                      href={telegramShareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={handleShareReferralLink}
+                      className="min-h-[46px] px-4 py-2.5 rounded-xl font-display font-bold text-xs flex items-center justify-center gap-2 bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_20px_-6px_rgba(0,152,234,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] transition-all duration-150 whitespace-nowrap"
+                    >
+                      <Share2 className="w-4 h-4 shrink-0" />
+                      <span>Share Link</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyReferralLink}
+                      className={`min-h-[46px] px-4 py-2.5 rounded-xl font-display font-bold text-xs flex items-center justify-center gap-2 border transition-all duration-150 active:scale-[0.98] whitespace-nowrap cursor-pointer ${
+                        referralLinkCopied
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                          : 'bg-white/[0.06] hover:bg-white/[0.1] text-white border-white/[0.1]'
+                      }`}
+                    >
+                      {referralLinkCopied ? (
+                        <>
+                          <Check className="w-4 h-4 shrink-0" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4 shrink-0" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Invited Friends List (Names of Users Referred by You) */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-display text-sm font-bold text-white tracking-tight">
+                        Invited Friends
+                      </h2>
+                      <span className="font-mono-tabular text-xs font-bold text-sky-400">
+                        ({invitedFriends.length})
+                      </span>
+                    </div>
+
+                    {cloudProfileReady && firebaseUser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          void refreshInvitedFriends();
+                        }}
+                        aria-label="Refresh invited friends"
+                        className="min-w-[34px] min-h-[34px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${loadingReferrals ? 'animate-spin' : ''}`}
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  {loadingReferrals && invitedFriends.length === 0 ? (
+                    <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400">
+                      <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+                      <span>Loading invited friends...</span>
+                    </div>
+                  ) : invitedFriends.length > 0 ? (
+                    <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+                      {invitedFriends.map((friend) => (
+                        <div
+                          key={friend.inviteeUid}
+                          className="py-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-sky-500/25 via-blue-500/20 to-amber-400/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+                              <span className="font-display text-xs font-bold text-sky-200 tracking-wide">
+                                {getInitialsFromName(friend.inviteeName)}
+                              </span>
+                            </div>
+                            <div className="min-w-0 text-left">
+                              <p className="font-display text-sm font-semibold text-white truncate leading-snug">
+                                {friend.inviteeName}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {friend.inviteeUsername || `ID: ${friend.inviteeTgId || 'Member'}`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400/10 border border-amber-400/25 shrink-0">
+                            <Gift className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span className="font-mono-tabular text-xs font-bold text-amber-300">
+                              +{friend.rewardAmount} BUILD
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] px-4 py-8 flex flex-col items-center justify-center text-center space-y-2">
+                      <div className="w-11 h-11 rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400">
+                        <UserPlus className="w-5 h-5" />
+                      </div>
+                      <p className="font-display text-sm font-semibold text-slate-200">
+                        No invited friends yet
+                      </p>
+                      <p className="text-xs text-slate-400 max-w-[250px] leading-relaxed">
+                        Invite friends using your link above — each friend receives +{REFERRAL_WELCOME_REWARD} BUILD and appears right here.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
           )}
 
-          {/* NFT PAGE: Card 1 (Blue Mining Boost Package - 1 TON) + 4 empty cards below */}
+          {/* NFT PAGE: Top Orange Free Starter NFT Card + 5 Paid Boost Package Cards */}
           {activeTab === 'nft' && (
             <section
               aria-label="NFT Cards"
               className="flex-1 w-full flex flex-col gap-3.5 pt-7 pb-4"
             >
+              {/* Top Orange Card: Free Starter NFT — Claim Free to Begin Mining (10 BUILD / 24h) + Top-Breakout Transparent Image */}
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openBoostPackSheet('free')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openBoostPackSheet('free');
+                  }
+                }}
+                className="group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#C2410C_0%,#EA580C_48%,#FB923C_100%)] border border-orange-200/40 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(234,88,12,0.52),inset_0_1px_1px_rgba(255,255,255,0.38)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+              >
+                {/* Animated Twinkling Warm Stars Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-12 -left-10 w-44 h-44 rounded-full bg-amber-200/20 blur-2xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-2.5 left-4 w-3.5 h-3.5 text-orange-100 drop-shadow-[0_0_6px_rgba(254,215,170,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-4 left-[42%] w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,237,213,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute bottom-3.5 left-[48%] w-3 h-3 text-orange-100 drop-shadow-[0_0_5px_rgba(254,215,170,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-3 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,237,213,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-orange-100 drop-shadow-[0_0_6px_rgba(254,215,170,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute top-1/2 left-[28%] w-2.5 h-2.5 text-orange-50"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-orange-100"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-2.5 right-3.5 w-4 h-4 text-white drop-shadow-[0_0_6px_rgba(255,237,213,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-3 right-4 w-3 h-3 text-orange-100 drop-shadow-[0_0_5px_rgba(254,215,170,0.85)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                </div>
+
+                {/* Left Content: Starter Title + 10 BUILD / 24h Subtitle + Claim Free Button */}
+                <div className="relative z-10 flex flex-col items-start justify-between gap-2.5 flex-1 min-w-0 text-left pr-32 sm:pr-36">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                      {FREE_STARTER_NFT_META.title}
+                    </h3>
+                    <p className="text-xs text-orange-100/95 font-medium mt-0.5">
+                      {FREE_STARTER_NFT_META.speedLabel} Mining Speed · {FREE_STARTER_NFT_META.dailyYield} BUILD / 24h
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasFreeStarterNft) {
+                          openBoostPackSheet('free');
+                        } else {
+                          handleClaimFreeStarterNft();
+                        }
+                      }}
+                      className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all duration-150 whitespace-nowrap ${
+                        hasFreeStarterNft
+                          ? 'bg-emerald-400/20 text-emerald-100 border border-emerald-200/45 cursor-pointer'
+                          : 'bg-white hover:bg-orange-50 text-[#C2410C] shadow-[0_4px_14px_rgba(0,0,0,0.18)] active:scale-[0.97] cursor-pointer'
+                      }`}
+                    >
+                      {hasFreeStarterNft ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-200 shrink-0" />
+                          <span>Starter Activated</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pickaxe className="w-3.5 h-3.5 shrink-0" />
+                          <span>Claim Free</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right Side Unframed Transparent Image: Breaking out above the top edge */}
+                <div className="absolute -top-8 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                  {!freeStarterImgError ? (
+                    <img
+                      src={
+                        freeStarterImgUseFallback
+                          ? APP_IMAGES.nftFreeStarter.fallback
+                          : APP_IMAGES.nftFreeStarter.primary
+                      }
+                      alt="Free Starter Mining NFT"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        if (!freeStarterImgUseFallback) {
+                          setFreeStarterImgUseFallback(true);
+                        } else {
+                          setFreeStarterImgError(true);
+                        }
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-200 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <Pickaxe className="w-16 h-16 text-orange-100 drop-shadow-md" />
+                  )}
+                </div>
+              </div>
+
               {/* Card 1: Blue Mining Boost Package — Twinkling White Stars + Auto 1 TON Payment + Top-Breakout Transparent Image */}
               <div
                 role="button"
@@ -1774,7 +2744,7 @@ function BuildMiningApp() {
                     openBoostPackSheet(1);
                   }
                 }}
-                className="group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                className="mt-6 group relative overflow-visible w-full min-h-[136px] rounded-2xl bg-[linear-gradient(135deg,#0062A3_0%,#0088CC_48%,#1CA7EC_100%)] border border-sky-200/35 px-4 py-4 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,152,234,0.45),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
               >
                 {/* Animated Twinkling White Stars Layer (appear & disappear smoothly) */}
                 <div
@@ -2626,59 +3596,55 @@ function BuildMiningApp() {
           )}
         </main>
 
-        {/* 4. FIXED BOTTOM NAVIGATION BAR (Mining, Tasks, Referral, NFT) */}
-        <nav
-          aria-label="Main Navigation"
-          className="fixed bottom-0 left-0 right-0 z-40 max-w-md mx-auto h-16 bg-[#070b14]/90 backdrop-blur-xl border-t border-white/[0.07] grid grid-cols-4 items-center px-2 shadow-[0_-8px_24px_rgba(0,0,0,0.4)]"
-        >
-          {(
-            [
-              { id: 'mining', label: 'Mining', Icon: Pickaxe },
-              { id: 'tasks', label: 'Tasks', Icon: ClipboardList },
-              { id: 'referral', label: 'Referral', Icon: Users },
-              { id: 'nft', label: 'NFT', Icon: Gem },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const isActive = activeTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic('light');
-                  setActiveTab(id);
-                }}
-                className={`relative min-h-[48px] flex flex-col items-center justify-center rounded-xl transition-all duration-150 cursor-pointer ${
-                  isActive
-                    ? 'text-amber-400'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -top-2 w-6 h-0.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
-                  />
-                )}
-                <Icon
-                  className={`w-5 h-5 transition-transform duration-150 ${
-                    isActive ? '-translate-y-0.5 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]' : ''
+        {/* 4. FIXED FLOATING ROUNDED BOTTOM NAVIGATION DOCK (Mining, Tasks, Referral, NFT) */}
+        <div className="fixed bottom-3 left-0 right-0 z-40 max-w-md mx-auto px-4 pointer-events-none">
+          <nav
+            aria-label="Main Navigation"
+            className="pointer-events-auto w-full h-[64px] rounded-[26px] bg-[#0c1322]/90 backdrop-blur-2xl border border-white/[0.1] grid grid-cols-4 items-center gap-1 p-1.5 shadow-[0_14px_34px_-6px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]"
+          >
+            {(
+              [
+                { id: 'mining', label: 'Mining', Icon: Pickaxe },
+                { id: 'tasks', label: 'Tasks', Icon: ClipboardList },
+                { id: 'referral', label: 'Referral', Icon: Users },
+                { id: 'nft', label: 'NFT', Icon: Gem },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const isActive = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setActiveTab(id);
+                  }}
+                  className={`relative h-full min-h-[48px] flex flex-col items-center justify-center rounded-[20px] transition-all duration-150 active:scale-[0.95] cursor-pointer ${
+                    isActive
+                      ? 'bg-amber-400/[0.14] text-amber-300 shadow-[inset_0_1px_0_rgba(251,191,36,0.25)]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.04]'
                   }`}
-                />
-                <span className="text-[11px] font-semibold mt-1 whitespace-nowrap tracking-tight">
-                  {label}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
+                >
+                  <Icon
+                    className={`w-5 h-5 transition-transform duration-150 ${
+                      isActive ? '-translate-y-0.5 drop-shadow-[0_0_8px_rgba(251,191,36,0.45)]' : ''
+                    }`}
+                  />
+                  <span className="text-[11px] font-semibold mt-0.5 whitespace-nowrap tracking-tight">
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
 
-        {/* 5. HALF-PAGE BOTTOM SHEET FOR NFT BOOST PACKAGES */}
-        {selectedPackId !== null && selectedPack && (
+        {/* 5. HALF-PAGE BOTTOM SHEET FOR NFT PACKAGES (FREE STARTER & PAID BOOSTS) */}
+        {selectedPackId !== null && selectedSheetMeta && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={selectedPack.title}
+            aria-label={selectedSheetMeta.title}
             onClick={closeBoostPackSheet}
             className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm animate-backdrop-fade-in"
           >
@@ -2688,7 +3654,7 @@ function BuildMiningApp() {
             >
               {/* Upper Colored Section: Matches Selected Package Color + Animated Particles + Large Transparent Image */}
               <div
-                className={`relative px-5 pt-3 pb-10 flex flex-col items-center justify-center overflow-hidden ${selectedPack.headerGradientClass}`}
+                className={`relative px-5 pt-3 pb-10 flex flex-col items-center justify-center overflow-hidden ${selectedSheetMeta.headerGradientClass}`}
               >
                 {/* Ambient Twinkling Particles matching the selected package */}
                 <div
@@ -2697,57 +3663,57 @@ function BuildMiningApp() {
                 >
                   <div
                     className={`absolute -top-12 -left-10 w-44 h-44 rounded-full blur-2xl ${
-                      selectedPack.isLightHeader ? 'bg-sky-200/40' : 'bg-white/15'
+                      selectedSheetMeta.isLightHeader ? 'bg-sky-200/40' : 'bg-white/15'
                     }`}
                   />
-                  {selectedPack.particleType === 'snowflakes' ? (
+                  {selectedSheetMeta.particleType === 'snowflakes' ? (
                     <>
-                      <Snowflake className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedPack.particleColorClass}`} />
-                      <Snowflake className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedPack.particleColorClass}`} />
-                      <Snowflake className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedPack.particleColorClass}`} />
-                      <Snowflake className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedPack.particleColorClass}`} />
-                      <Snowflake className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedPack.particleColorClass}`} />
-                      <Snowflake className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedPack.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedSheetMeta.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedSheetMeta.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedSheetMeta.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedSheetMeta.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedSheetMeta.particleColorClass}`} />
+                      <Snowflake className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedSheetMeta.particleColorClass}`} />
                     </>
                   ) : (
                     <>
                       <svg
-                        className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-1 absolute top-6 left-7 w-4 h-4 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
                         <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
                       </svg>
                       <svg
-                        className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-2 absolute top-10 right-16 w-4 h-4 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
                         <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
                       </svg>
                       <svg
-                        className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-3 absolute bottom-12 left-12 w-3.5 h-3.5 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
                         <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
                       </svg>
                       <svg
-                        className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-4 absolute top-16 left-20 w-5 h-5 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
                         <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
                       </svg>
                       <svg
-                        className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-5 absolute bottom-14 right-10 w-4 h-4 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
                         <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
                       </svg>
                       <svg
-                        className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedPack.particleColorClass}`}
+                        className={`animate-star-twinkle-6 absolute top-1/2 right-24 w-3 h-3 ${selectedSheetMeta.particleColorClass}`}
                         viewBox="0 0 24 24"
                         fill="currentColor"
                       >
@@ -2762,7 +3728,7 @@ function BuildMiningApp() {
                   <span
                     aria-hidden="true"
                     className={`w-10 h-1 rounded-full ${
-                      selectedPack.isLightHeader ? 'bg-slate-900/20' : 'bg-white/40'
+                      selectedSheetMeta.isLightHeader ? 'bg-slate-900/20' : 'bg-white/40'
                     }`}
                   />
                   <button
@@ -2770,7 +3736,7 @@ function BuildMiningApp() {
                     onClick={closeBoostPackSheet}
                     aria-label="Close package details"
                     className={`absolute right-0 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer ${
-                      selectedPack.isLightHeader
+                      selectedSheetMeta.isLightHeader
                         ? 'bg-slate-900/10 hover:bg-slate-900/15 text-slate-800'
                         : 'bg-black/25 hover:bg-black/40 text-white'
                     }`}
@@ -2785,10 +3751,10 @@ function BuildMiningApp() {
                     <img
                       src={
                         sheetImgUseFallback
-                          ? selectedPack.imageFallback
-                          : selectedPack.imagePrimary
+                          ? selectedSheetMeta.imageFallback
+                          : selectedSheetMeta.imagePrimary
                       }
-                      alt={selectedPack.title}
+                      alt={selectedSheetMeta.title}
                       referrerPolicy="no-referrer"
                       onError={() => {
                         if (!sheetImgUseFallback) {
@@ -2799,24 +3765,28 @@ function BuildMiningApp() {
                       }}
                       className="w-full h-full object-contain drop-shadow-[0_18px_28px_rgba(0,0,0,0.45)] select-none"
                     />
+                  ) : selectedPackId === 'free' ? (
+                    <Pickaxe className="w-16 h-16 text-orange-100" />
                   ) : (
                     <Gem
                       className={`w-16 h-16 ${
-                        selectedPack.isLightHeader ? 'text-sky-500' : 'text-white/90'
+                        selectedSheetMeta.isLightHeader ? 'text-sky-500' : 'text-white/90'
                       }`}
                     />
                   )}
                 </div>
               </div>
 
-              {/* Lower App-Colored Rounded Section: Package Details & Professional TON Payment Button */}
+              {/* Lower App-Colored Rounded Section: Package Details & Action Button */}
               <div className="relative z-10 -mt-6 rounded-t-[26px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-5 pb-7 space-y-4">
                 <div className="text-center space-y-1">
                   <h2 className="font-display text-xl font-bold text-white tracking-tight">
-                    {selectedPack.title}
+                    {selectedSheetMeta.title}
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Permanent Cloud Mining Boost · TON Network
+                    {selectedPackId === 'free'
+                      ? 'Free Cloud Mining Starter · Instant Activation'
+                      : 'Permanent Cloud Mining Boost · TON Network'}
                   </p>
                 </div>
 
@@ -2825,13 +3795,17 @@ function BuildMiningApp() {
                   <div className="px-2">
                     <div className="text-[11px] text-slate-400">Speed</div>
                     <div className="font-mono-tabular text-sm font-bold text-white mt-0.5">
-                      {selectedPack.speedLabel}
+                      {selectedSheetMeta.speedLabel}
                     </div>
                   </div>
                   <div className="px-2">
-                    <div className="text-[11px] text-slate-400">Daily Bonus</div>
+                    <div className="text-[11px] text-slate-400">
+                      {selectedPackId === 'free' ? 'Daily Yield' : 'Daily Bonus'}
+                    </div>
                     <div className="font-mono-tabular text-sm font-bold text-amber-400 mt-0.5">
-                      +{selectedPack.bonusPer24h} BUILD
+                      {selectedPackId === 'free'
+                        ? `${FREE_STARTER_NFT_META.dailyYield} BUILD`
+                        : `+${selectedPaidPack?.bonusPer24h ?? 0} BUILD`}
                     </div>
                   </div>
                   <div className="px-2">
@@ -2843,66 +3817,95 @@ function BuildMiningApp() {
                 </div>
 
                 <p className="text-xs text-slate-300/90 text-center leading-relaxed px-2">
-                  {selectedPack.description}
+                  {selectedSheetMeta.description}
                 </p>
 
-                {/* Primary Professional Automatic TON Payment Button */}
-                <div className="space-y-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleBuyBoostPack(selectedPackId)}
-                    disabled={activeBoostPacks[selectedPackId] || payingPackId !== null}
-                    className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2.5 transition-all duration-150 whitespace-nowrap ${
-                      activeBoostPacks[selectedPackId]
-                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 cursor-default'
-                        : payingPackId === selectedPackId
-                        ? 'bg-[#0088CC]/80 text-white cursor-wait'
-                        : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_24px_-4px_rgba(0,152,234,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
-                    }`}
-                  >
-                    {activeBoostPacks[selectedPackId] ? (
-                      <>
-                        <CheckCircle2 className="w-5 h-5 shrink-0" />
-                        <span>Package Activated</span>
-                      </>
-                    ) : payingPackId === selectedPackId ? (
-                      <>
-                        <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                        <span>Confirming in Wallet...</span>
-                      </>
-                    ) : (
-                      <>
-                        <svg
-                          className="w-4 h-4 shrink-0"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path
-                            d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
-                            stroke="currentColor"
-                            strokeWidth="2.2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          <path
-                            d="M12 4V21.2"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <span>Pay {selectedPack.priceTon} TON &amp; Activate</span>
-                      </>
-                    )}
-                  </button>
+                {/* Primary CTA Button (Free Starter Claim OR Automatic TON Payment) */}
+                {selectedPackId === 'free' ? (
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleClaimFreeStarterNft}
+                      disabled={hasFreeStarterNft}
+                      className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2.5 transition-all duration-150 whitespace-nowrap ${
+                        hasFreeStarterNft
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 cursor-default'
+                          : 'bg-gradient-to-r from-[#EA580C] to-[#F97316] hover:from-[#DC4F09] hover:to-[#EA580C] text-white shadow-[0_8px_24px_-4px_rgba(234,88,12,0.5),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
+                      }`}
+                    >
+                      {hasFreeStarterNft ? (
+                        <>
+                          <CheckCircle2 className="w-5 h-5 shrink-0" />
+                          <span>Starter NFT Activated</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pickaxe className="w-5 h-5 shrink-0" />
+                          <span>Claim Free NFT &amp; Start</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  selectedPaidPack && (
+                    <div className="space-y-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleBuyBoostPack(selectedPackId)}
+                        disabled={activeBoostPacks[selectedPackId] || payingPackId !== null}
+                        className={`w-full min-h-[54px] px-6 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2.5 transition-all duration-150 whitespace-nowrap ${
+                          activeBoostPacks[selectedPackId]
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 cursor-default'
+                            : payingPackId === selectedPackId
+                            ? 'bg-[#0088CC]/80 text-white cursor-wait'
+                            : 'bg-gradient-to-r from-[#0088CC] to-[#0098EA] hover:from-[#007bb8] hover:to-[#008bd6] text-white shadow-[0_8px_24px_-4px_rgba(0,152,234,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] cursor-pointer'
+                        }`}
+                      >
+                        {activeBoostPacks[selectedPackId] ? (
+                          <>
+                            <CheckCircle2 className="w-5 h-5 shrink-0" />
+                            <span>Package Activated</span>
+                          </>
+                        ) : payingPackId === selectedPackId ? (
+                          <>
+                            <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+                            <span>Confirming in Wallet...</span>
+                          </>
+                        ) : (
+                          <>
+                            <svg
+                              className="w-4 h-4 shrink-0"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              xmlns="http://www.w3.org/2000/svg"
+                            >
+                              <path
+                                d="M19.01 4H4.99C3.23 4 2.13 5.91 3.02 7.43L10.82 20.77C11.35 21.67 12.65 21.67 13.18 20.77L20.98 7.43C21.87 5.91 20.77 4 19.01 4Z"
+                                stroke="currentColor"
+                                strokeWidth="2.2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                              <path
+                                d="M12 4V21.2"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                              />
+                            </svg>
+                            <span>Pay {selectedPaidPack.priceTon} TON &amp; Activate</span>
+                          </>
+                        )}
+                      </button>
 
-                  {packErrors[selectedPackId] && (
-                    <p className="text-xs text-amber-300 text-center font-medium">
-                      {packErrors[selectedPackId]}
-                    </p>
-                  )}
-                </div>
+                      {packErrors[selectedPackId] && (
+                        <p className="text-xs text-amber-300 text-center font-medium">
+                          {packErrors[selectedPackId]}
+                        </p>
+                      )}
+                    </div>
+                  )
+                )}
               </div>
             </div>
           </div>

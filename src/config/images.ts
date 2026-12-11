@@ -9,18 +9,21 @@
  * 3. Slider Card 2 Banner:          /public/images/slider-card-2.webp
  * 4. Slider Card 3 Banner:          /public/images/slider-card-3.webp
  * 5. Slider Card 4 Banner:          /public/images/slider-card-4.webp
- * 6. NFT Page Card 1 (1 TON Boost): /public/images/nft-boost-pack-1.webp
- * 7. NFT Page Card 2 (2 TON Boost): /public/images/nft-boost-pack-2.webp
- * 8. NFT Page Card 3 (5 TON Boost): /public/images/nft-boost-pack-3.webp
- * 9. NFT Page Card 4 (6 TON Boost): /public/images/nft-boost-pack-4.webp
- * 10. NFT Page Card 5 (8 TON Boost): /public/images/nft-boost-pack-5.webp
- * 11. Top Action Icon 1:            /public/images/top-icon-1.webp
- * 12. Top Action Icon 2:            /public/images/top-icon-2.webp
- * 13. Task Daily Check-in Icon:     /public/images/task-daily-checkin.webp
- * 14. Task Telegram Channel Icon:   /public/images/task-telegram.webp
- * 15. Task Visit DeDust Icon:       /public/images/task-dedust.webp
- * 16. Task Visit STON.fi Icon:      /public/images/task-stonfi.webp
- * 17. App TON Connect Icon:         /public/images/ton-icon.webp
+ * 6. NFT Starter Card (Free):       /public/images/nft-free-starter.webp
+ * 7. NFT Page Card 1 (1 TON Boost): /public/images/nft-boost-pack-1.webp
+ * 8. NFT Page Card 2 (2 TON Boost): /public/images/nft-boost-pack-2.webp
+ * 9. NFT Page Card 3 (5 TON Boost): /public/images/nft-boost-pack-3.webp
+ * 10. NFT Page Card 4 (6 TON Boost): /public/images/nft-boost-pack-4.webp
+ * 11. NFT Page Card 5 (8 TON Boost): /public/images/nft-boost-pack-5.webp
+ * 12. Top Action Icon 1:            /public/images/top-icon-1.webp
+ * 13. Top Action Icon 2:            /public/images/top-icon-2.webp
+ * 14. Task Daily Check-in Icon:     /public/images/task-daily-checkin.webp
+ * 15. Task Telegram Channel Icon:   /public/images/task-telegram.webp
+ * 16. Task Visit DeDust Icon:       /public/images/task-dedust.webp
+ * 17. Task Visit STON.fi Icon:      /public/images/task-stonfi.webp
+ * 18. App TON Connect Icon:         /public/images/ton-icon.webp
+ * 19. Referral Hero Logo:           /public/images/referral-logo.webp
+ * 20. Referral +10 BUILD Emblem:    /public/images/referral-reward-badge.webp
  */
 
 export const LOGO_GIF_CANDIDATES = [
@@ -41,6 +44,12 @@ export const APP_IMAGES = {
     primary: '/images/nft-card-booster.webp',
     fallback: '/src/assets/images/nft-card-booster.webp',
     fileName: 'nft-card-booster.webp',
+  },
+  /** NFT Page — Top Orange Card: Free Starter NFT (10 BUILD / 24h) transparent side image */
+  nftFreeStarter: {
+    primary: '/images/nft-free-starter.webp',
+    fallback: '/src/assets/images/nft-free-starter.webp',
+    fileName: 'nft-free-starter.webp',
   },
   /** NFT Page — Card 1: Mining Boost Package (1 TON) transparent side image */
   nftBoostPack1: {
@@ -122,5 +131,17 @@ export const APP_IMAGES = {
     primary: '/images/task-stonfi.webp',
     fallback: '/src/assets/images/task-stonfi.webp',
     fileName: 'task-stonfi.webp',
+  },
+  /** Referral Page — Centered Hero Logo in Blue Starfield Header */
+  referralLogo: {
+    primary: '/images/referral-logo.webp',
+    fallback: '/src/assets/images/referral-logo.webp',
+    fileName: 'referral-logo.webp',
+  },
+  /** Referral Page — +10 BUILD Reward Emblem Icon */
+  referralRewardBadge: {
+    primary: '/images/referral-reward-badge.webp',
+    fallback: '/src/assets/images/referral-reward-badge.webp',
+    fileName: 'referral-reward-badge.webp',
   },
 } as const;

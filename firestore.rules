@@ -64,6 +64,7 @@ service cloud.firestore {
           'miningStartTime',
           'dailyCheckinLastClaim',
           'dailyCheckinStreak',
+          'freeStarterNft',
           'boostPack1',
           'boostPack2',
           'boostPack3',
@@ -74,6 +75,9 @@ service cloud.firestore {
           'taskVisitDedust',
           'taskVisitStonfi',
           'telegramUsername',
+          'telegramId',
+          'referredBy',
+          'referralBonusClaimed',
           'tonWallet',
           'createdAt',
           'updatedAt'
@@ -91,6 +95,7 @@ service cloud.firestore {
         data.dailyCheckinStreak is number &&
         data.dailyCheckinStreak >= 0 &&
         data.dailyCheckinStreak <= 10000 &&
+        (!('freeStarterNft' in data) || data.freeStarterNft is bool) &&
         data.boostPack1 is bool &&
         data.boostPack2 is bool &&
         data.boostPack3 is bool &&
@@ -102,6 +107,9 @@ service cloud.firestore {
         (!('taskVisitStonfi' in data) || isValidTaskStatus(data.taskVisitStonfi)) &&
         data.telegramUsername is string &&
         data.telegramUsername.size() <= 64 &&
+        (!('telegramId' in data) || (data.telegramId is string && data.telegramId.size() <= 32)) &&
+        (!('referredBy' in data) || (data.referredBy is string && data.referredBy.size() <= 32)) &&
+        (!('referralBonusClaimed' in data) || data.referralBonusClaimed is bool) &&
         data.tonWallet is string &&
         data.tonWallet.size() <= 128 &&
         data.createdAt is timestamp &&
@@ -110,11 +118,19 @@ service cloud.firestore {
 
     // Initial state invariant: every new user strictly starts at 0 BUILD balance
     function isFreshZeroMinerProfile(data) {
-      return data.keys().hasAll(['taskVisitDedust', 'taskVisitStonfi']) &&
+      return data.keys().hasAll([
+          'freeStarterNft',
+          'taskVisitDedust',
+          'taskVisitStonfi',
+          'telegramId',
+          'referredBy',
+          'referralBonusClaimed'
+        ]) &&
         data.baseBalance == 0 &&
         data.miningStartTime == 0 &&
         data.dailyCheckinLastClaim == 0 &&
         data.dailyCheckinStreak == 0 &&
+        data.freeStarterNft == false &&
         data.boostPack1 == false &&
         data.boostPack2 == false &&
         data.boostPack3 == false &&
@@ -124,6 +140,8 @@ service cloud.firestore {
         data.taskJoinBuilders == 'idle' &&
         data.taskVisitDedust == 'idle' &&
         data.taskVisitStonfi == 'idle' &&
+        data.referredBy == '' &&
+        data.referralBonusClaimed == false &&
         data.createdAt == request.time &&
         data.updatedAt == request.time;
     }
@@ -137,7 +155,9 @@ service cloud.firestore {
     }
 
     function preservesTerminalStates() {
-      return (!existing().boostPack1 || incoming().boostPack1 == true) &&
+      return (!('freeStarterNft' in existing()) || !existing().freeStarterNft || incoming().freeStarterNft == true) &&
+        (!('referralBonusClaimed' in existing()) || !existing().referralBonusClaimed || incoming().referralBonusClaimed == true) &&
+        (!existing().boostPack1 || incoming().boostPack1 == true) &&
         (!existing().boostPack2 || incoming().boostPack2 == true) &&
         (!existing().boostPack3 || incoming().boostPack3 == true) &&
         (!existing().boostPack4 || incoming().boostPack4 == true) &&
@@ -232,6 +252,26 @@ service cloud.firestore {
       );
     }
 
+    function isClaimFreeStarterNftAction() {
+      return (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'freeStarterNft',
+          'miningStartTime',
+          'updatedAt'
+        ]) &&
+        (!('freeStarterNft' in existing()) || existing().freeStarterNft == false) &&
+        incoming().freeStarterNft == true &&
+        incoming().miningStartTime > 0
+      ) || (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'freeStarterNft',
+          'updatedAt'
+        ]) &&
+        (!('freeStarterNft' in existing()) || existing().freeStarterNft == false) &&
+        incoming().freeStarterNft == true
+      );
+    }
+
     function isBoostPackAction() {
       return incoming().diff(existing()).affectedKeys().hasOnly([
         'boostPack1',
@@ -243,9 +283,26 @@ service cloud.firestore {
       ]);
     }
 
+    function isClaimReferralBonusAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'baseBalance',
+        'referredBy',
+        'referralBonusClaimed',
+        'updatedAt'
+      ]) &&
+      (!('referralBonusClaimed' in existing()) || existing().referralBonusClaimed == false) &&
+      incoming().referralBonusClaimed == true &&
+      incoming().referredBy is string &&
+      incoming().referredBy.size() >= 1 &&
+      incoming().referredBy.size() <= 32 &&
+      incoming().referredBy.matches('^[0-9]+$') &&
+      incoming().baseBalance == existing().baseBalance + 10;
+    }
+
     function isProfileMetaAction() {
       return incoming().diff(existing()).affectedKeys().hasOnly([
         'telegramUsername',
+        'telegramId',
         'tonWallet',
         'updatedAt'
       ]);
@@ -264,7 +321,9 @@ service cloud.firestore {
           data.type == 'daily_checkin' ||
           data.type == 'telegram_task' ||
           data.type == 'website_task' ||
-          data.type == 'boost_purchase') &&
+          data.type == 'boost_purchase' ||
+          data.type == 'free_nft_claim' ||
+          data.type == 'referral_bonus') &&
         data.amount is number &&
         data.amount >= 0 &&
         data.amount <= 1000000 &&
@@ -273,6 +332,54 @@ service cloud.firestore {
         data.label.size() <= 80 &&
         data.createdAt is timestamp &&
         data.createdAt == request.time;
+    }
+
+    // Validation Blueprint: ReferralRecord (append-only invitee record)
+    function isValidReferralRecord(data, inviteeUid) {
+      return data.keys().hasAll([
+          'inviteeUid',
+          'referrerTgId',
+          'inviteeTgId',
+          'inviteeName',
+          'inviteeUsername',
+          'rewardAmount',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'inviteeUid',
+          'referrerTgId',
+          'inviteeTgId',
+          'inviteeName',
+          'inviteeUsername',
+          'rewardAmount',
+          'createdAt'
+        ]) &&
+        isValidId(data.inviteeUid) &&
+        data.inviteeUid == request.auth.uid &&
+        data.inviteeUid == inviteeUid &&
+        data.referrerTgId is string &&
+        data.referrerTgId.size() >= 1 &&
+        data.referrerTgId.size() <= 32 &&
+        data.referrerTgId.matches('^[0-9]+$') &&
+        data.inviteeTgId is string &&
+        data.inviteeTgId.size() <= 32 &&
+        data.inviteeTgId != data.referrerTgId &&
+        data.inviteeName is string &&
+        data.inviteeName.size() >= 1 &&
+        data.inviteeName.size() <= 64 &&
+        data.inviteeUsername is string &&
+        data.inviteeUsername.size() <= 64 &&
+        data.rewardAmount == 10 &&
+        data.createdAt is timestamp &&
+        data.createdAt == request.time;
+    }
+
+    function callerMatchesReferrer(referrerTgId) {
+      return exists(/databases/$(database)/documents/miners/$(request.auth.uid)) &&
+        'telegramId' in get(/databases/$(database)/documents/miners/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId is string &&
+        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId.size() >= 1 &&
+        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId == referrerTgId;
     }
 
     // 5. Collection Rules: /miners/{userId}
@@ -298,6 +405,8 @@ service cloud.firestore {
           isClaimTelegramTaskAction() ||
           isMarkWebsiteTaskReadyAction() ||
           isClaimWebsiteTaskAction() ||
+          isClaimFreeStarterNftAction() ||
+          isClaimReferralBonusAction() ||
           isBoostPackAction() ||
           isProfileMetaAction()
         );
@@ -326,6 +435,22 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // 7. Collection Rules: /referrals/{inviteeUid}
+    match /referrals/{inviteeUid} {
+      allow get: if isValidId(inviteeUid) &&
+        isVerifiedUser() &&
+        (request.auth.uid == inviteeUid || callerMatchesReferrer(existing().referrerTgId));
+
+      allow list: if isVerifiedUser() &&
+        callerMatchesReferrer(existing().referrerTgId);
+
+      allow create: if isValidId(inviteeUid) &&
+        isVerifiedOwner(inviteeUid) &&
+        isValidReferralRecord(incoming(), inviteeUid);
+
+      allow update, delete: if false;
     }
   }
 }

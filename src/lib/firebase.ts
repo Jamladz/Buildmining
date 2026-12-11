@@ -7,14 +7,19 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -118,6 +123,7 @@ export interface CloudMinerProfile {
   miningStartTime: number;
   dailyCheckinLastClaim: number;
   dailyCheckinStreak: number;
+  freeStarterNft: boolean;
   boostPack1: boolean;
   boostPack2: boolean;
   boostPack3: boolean;
@@ -128,7 +134,20 @@ export interface CloudMinerProfile {
   taskVisitDedust: CloudTelegramTaskStatus;
   taskVisitStonfi: CloudTelegramTaskStatus;
   telegramUsername: string;
+  telegramId: string;
+  referredBy: string;
+  referralBonusClaimed: boolean;
   tonWallet: string;
+}
+
+export interface CloudReferralRecord {
+  inviteeUid: string;
+  referrerTgId: string;
+  inviteeTgId: string;
+  inviteeName: string;
+  inviteeUsername: string;
+  rewardAmount: number;
+  createdAtMs: number;
 }
 
 export type ActivityType =
@@ -136,7 +155,9 @@ export type ActivityType =
   | 'daily_checkin'
   | 'telegram_task'
   | 'website_task'
-  | 'boost_purchase';
+  | 'boost_purchase'
+  | 'free_nft_claim'
+  | 'referral_bonus';
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
@@ -167,7 +188,8 @@ export async function signOutFirebase(): Promise<void> {
 export async function ensureMinerProfile(
   uid: string,
   telegramUsername = '',
-  tonWallet = ''
+  tonWallet = '',
+  telegramId = ''
 ): Promise<CloudMinerProfile | null> {
   if (quotaLimitReached) return null;
   const safeUid = sanitizeId(uid);
@@ -186,6 +208,7 @@ export async function ensureMinerProfile(
           typeof data.dailyCheckinLastClaim === 'number' ? data.dailyCheckinLastClaim : 0,
         dailyCheckinStreak:
           typeof data.dailyCheckinStreak === 'number' ? data.dailyCheckinStreak : 0,
+        freeStarterNft: Boolean(data.freeStarterNft),
         boostPack1: Boolean(data.boostPack1),
         boostPack2: Boolean(data.boostPack2),
         boostPack3: Boolean(data.boostPack3),
@@ -208,6 +231,9 @@ export async function ensureMinerProfile(
             ? data.taskVisitStonfi
             : 'idle',
         telegramUsername: typeof data.telegramUsername === 'string' ? data.telegramUsername : '',
+        telegramId: typeof data.telegramId === 'string' ? data.telegramId : '',
+        referredBy: typeof data.referredBy === 'string' ? data.referredBy : '',
+        referralBonusClaimed: Boolean(data.referralBonusClaimed),
         tonWallet: typeof data.tonWallet === 'string' ? data.tonWallet : '',
       };
     }
@@ -226,6 +252,7 @@ export async function ensureMinerProfile(
     miningStartTime: 0,
     dailyCheckinLastClaim: 0,
     dailyCheckinStreak: 0,
+    freeStarterNft: false,
     boostPack1: false,
     boostPack2: false,
     boostPack3: false,
@@ -236,6 +263,9 @@ export async function ensureMinerProfile(
     taskVisitDedust: 'idle',
     taskVisitStonfi: 'idle',
     telegramUsername: sanitizeString(telegramUsername, 64),
+    telegramId: sanitizeString(telegramId.replace(/[^0-9]/g, ''), 32),
+    referredBy: '',
+    referralBonusClaimed: false,
     tonWallet: sanitizeString(tonWallet, 128),
   };
 
@@ -277,6 +307,7 @@ export function subscribeToMinerProfile(
           typeof data.dailyCheckinLastClaim === 'number' ? data.dailyCheckinLastClaim : 0,
         dailyCheckinStreak:
           typeof data.dailyCheckinStreak === 'number' ? data.dailyCheckinStreak : 0,
+        freeStarterNft: Boolean(data.freeStarterNft),
         boostPack1: Boolean(data.boostPack1),
         boostPack2: Boolean(data.boostPack2),
         boostPack3: Boolean(data.boostPack3),
@@ -299,6 +330,9 @@ export function subscribeToMinerProfile(
             ? data.taskVisitStonfi
             : 'idle',
         telegramUsername: typeof data.telegramUsername === 'string' ? data.telegramUsername : '',
+        telegramId: typeof data.telegramId === 'string' ? data.telegramId : '',
+        referredBy: typeof data.referredBy === 'string' ? data.referredBy : '',
+        referralBonusClaimed: Boolean(data.referralBonusClaimed),
         tonWallet: typeof data.tonWallet === 'string' ? data.tonWallet : '',
       });
     },
@@ -343,6 +377,7 @@ export async function updateMinerFields(
   if (typeof fields.dailyCheckinStreak === 'number') {
     sanitized.dailyCheckinStreak = clampNumber(Math.floor(fields.dailyCheckinStreak), 0, 10000);
   }
+  if (typeof fields.freeStarterNft === 'boolean') sanitized.freeStarterNft = fields.freeStarterNft;
   if (typeof fields.boostPack1 === 'boolean') sanitized.boostPack1 = fields.boostPack1;
   if (typeof fields.boostPack2 === 'boolean') sanitized.boostPack2 = fields.boostPack2;
   if (typeof fields.boostPack3 === 'boolean') sanitized.boostPack3 = fields.boostPack3;
@@ -354,6 +389,15 @@ export async function updateMinerFields(
   if (fields.taskVisitStonfi) sanitized.taskVisitStonfi = fields.taskVisitStonfi;
   if (typeof fields.telegramUsername === 'string') {
     sanitized.telegramUsername = sanitizeString(fields.telegramUsername, 64);
+  }
+  if (typeof fields.telegramId === 'string') {
+    sanitized.telegramId = sanitizeString(fields.telegramId.replace(/[^0-9]/g, ''), 32);
+  }
+  if (typeof fields.referredBy === 'string') {
+    sanitized.referredBy = sanitizeString(fields.referredBy.replace(/[^0-9]/g, ''), 32);
+  }
+  if (typeof fields.referralBonusClaimed === 'boolean') {
+    sanitized.referralBonusClaimed = fields.referralBonusClaimed;
   }
   if (typeof fields.tonWallet === 'string') {
     sanitized.tonWallet = sanitizeString(fields.tonWallet, 128);
@@ -396,5 +440,86 @@ export async function recordMinerActivity(
       return;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createReferralRecord(
+  inviteeUid: string,
+  payload: {
+    referrerTgId: string;
+    inviteeTgId: string;
+    inviteeName: string;
+    inviteeUsername: string;
+  }
+): Promise<void> {
+  if (quotaLimitReached) return;
+  const safeUid = sanitizeId(inviteeUid);
+  const cleanReferrerId = sanitizeString(payload.referrerTgId.replace(/[^0-9]/g, ''), 32);
+  const cleanInviteeTgId = sanitizeString(payload.inviteeTgId.replace(/[^0-9]/g, ''), 32);
+  if (!cleanReferrerId || cleanReferrerId === cleanInviteeTgId) return;
+
+  const path = `referrals/${safeUid}`;
+  const ref = doc(db, 'referrals', safeUid);
+
+  try {
+    await setDoc(ref, {
+      inviteeUid: safeUid,
+      referrerTgId: cleanReferrerId,
+      inviteeTgId: cleanInviteeTgId,
+      inviteeName: sanitizeString(payload.inviteeName, 64) || 'Telegram Miner',
+      inviteeUsername: sanitizeString(payload.inviteeUsername, 64),
+      rewardAmount: 10,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return;
+    }
+    // Ignore already-exists permission error if referral record was already created
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions')) return;
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchInvitedFriends(referrerTgId: string): Promise<CloudReferralRecord[]> {
+  if (quotaLimitReached) return [];
+  const cleanReferrerId = sanitizeString(referrerTgId.replace(/[^0-9]/g, ''), 32);
+  if (!cleanReferrerId) return [];
+
+  const path = 'referrals';
+  try {
+    const q = query(
+      collection(db, 'referrals'),
+      where('referrerTgId', '==', cleanReferrerId),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const records: CloudReferralRecord[] = snap.docs.map((d) => {
+      const data = d.data();
+      const createdAtMs =
+        data.createdAt && typeof data.createdAt.toMillis === 'function'
+          ? data.createdAt.toMillis()
+          : Date.now();
+      return {
+        inviteeUid: typeof data.inviteeUid === 'string' ? data.inviteeUid : d.id,
+        referrerTgId: typeof data.referrerTgId === 'string' ? data.referrerTgId : cleanReferrerId,
+        inviteeTgId: typeof data.inviteeTgId === 'string' ? data.inviteeTgId : '',
+        inviteeName: typeof data.inviteeName === 'string' ? data.inviteeName : 'Telegram User',
+        inviteeUsername: typeof data.inviteeUsername === 'string' ? data.inviteeUsername : '',
+        rewardAmount: typeof data.rewardAmount === 'number' ? data.rewardAmount : 10,
+        createdAtMs,
+      };
+    });
+    return records.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return [];
+    }
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('Missing or insufficient permissions')) return [];
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

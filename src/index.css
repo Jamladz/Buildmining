@@ -98,9 +98,24 @@
   animation: backdrop-fade-in 200ms ease-out forwards;
 }
 
+@keyframes slider-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-slider-progress {
+  transform-origin: left center;
+  animation: slider-progress 4000ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-slide-up,
-  .animate-backdrop-fade-in {
+  .animate-backdrop-fade-in,
+  .animate-slider-progress {
     animation: none;
   }
 }

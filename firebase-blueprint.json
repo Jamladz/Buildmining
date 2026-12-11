@@ -28,6 +28,10 @@
           "type": "number",
           "description": "Consecutive Daily Check-in streak count."
         },
+        "freeStarterNft": {
+          "type": "boolean",
+          "description": "Whether the user has claimed the free Starter NFT (10 BUILD / 24h) to begin mining."
+        },
         "boostPack1": {
           "type": "boolean",
           "description": "Whether NFT Boost Package 1 (1 TON, 2x speed, +10 BUILD/24h) is active."
@@ -77,6 +81,20 @@
           "description": "Optional Telegram handle displayed in the mini app.",
           "maxLength": 64
         },
+        "telegramId": {
+          "type": "string",
+          "description": "Numeric Telegram user ID used to generate unique referral links.",
+          "maxLength": 32
+        },
+        "referredBy": {
+          "type": "string",
+          "description": "Numeric Telegram user ID of the referrer who invited this user.",
+          "maxLength": 32
+        },
+        "referralBonusClaimed": {
+          "type": "boolean",
+          "description": "Whether the +10 BUILD referral welcome bonus has been claimed."
+        },
         "tonWallet": {
           "type": "string",
           "description": "Optional connected TON user-friendly wallet address.",
@@ -99,6 +117,7 @@
         "miningStartTime",
         "dailyCheckinLastClaim",
         "dailyCheckinStreak",
+        "freeStarterNft",
         "boostPack1",
         "boostPack2",
         "boostPack3",
@@ -109,6 +128,9 @@
         "taskVisitDedust",
         "taskVisitStonfi",
         "telegramUsername",
+        "telegramId",
+        "referredBy",
+        "referralBonusClaimed",
         "tonWallet",
         "createdAt",
         "updatedAt"
@@ -116,7 +138,7 @@
     },
     "MinerActivity": {
       "title": "Miner Activity",
-      "description": "Immutable append-only activity log entry recording mining reward claims, daily check-ins, Telegram task claims, and NFT boost activations.",
+      "description": "Immutable append-only activity log entry recording mining reward claims, daily check-ins, Telegram task claims, referral bonuses, and NFT boost activations.",
       "type": "object",
       "properties": {
         "uid": {
@@ -129,7 +151,7 @@
         "type": {
           "type": "string",
           "description": "Category of the recorded activity.",
-          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase"],
+          "enum": ["mining_claim", "daily_checkin", "telegram_task", "website_task", "boost_purchase", "free_nft_claim", "referral_bonus"],
           "maxLength": 32
         },
         "amount": {
@@ -149,6 +171,61 @@
         }
       },
       "required": ["uid", "type", "amount", "label", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "Referral Record",
+      "description": "Immutable record linking an invited user to their referrer's Telegram ID so referrers can view the names of friends they invited.",
+      "type": "object",
+      "properties": {
+        "inviteeUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the invited user, matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referrerTgId": {
+          "type": "string",
+          "description": "Numeric Telegram user ID of the referrer.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[0-9]+$"
+        },
+        "inviteeTgId": {
+          "type": "string",
+          "description": "Numeric Telegram user ID of the invited user.",
+          "maxLength": 32
+        },
+        "inviteeName": {
+          "type": "string",
+          "description": "Display name of the invited friend.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "inviteeUsername": {
+          "type": "string",
+          "description": "Optional Telegram @username of the invited friend.",
+          "maxLength": 64
+        },
+        "rewardAmount": {
+          "type": "number",
+          "description": "BUILD welcome bonus awarded to the invitee (10 BUILD)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the referral was recorded."
+        }
+      },
+      "required": [
+        "inviteeUid",
+        "referrerTgId",
+        "inviteeTgId",
+        "inviteeName",
+        "inviteeUsername",
+        "rewardAmount",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -163,6 +240,12 @@
         "$ref": "#/entities/MinerActivity"
       },
       "description": "Owner-scoped append-only ledger of reward claims and NFT boost activations."
+    },
+    "/referrals/{inviteeUid}": {
+      "schema": {
+        "$ref": "#/entities/ReferralRecord"
+      },
+      "description": "Append-only referral ledger keyed by invitee UID, readable by the invitee and by the referrer matching telegramId."
     }
   }
 }

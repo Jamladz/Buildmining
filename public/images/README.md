@@ -9,6 +9,7 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **Slider Card 2 Image** | `slider-card-2.webp` | `.webp` (`512 × 512 px`, 1:1) |
 | **Slider Card 3 Image** | `slider-card-3.webp` | `.webp` (`512 × 512 px`, 1:1) |
 | **Slider Card 4 Image** | `slider-card-4.webp` | `.webp` (`512 × 512 px`, 1:1) |
+| **NFT Starter Card (Free Mining NFT)** | `nft-free-starter.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 1 (Mining Boost Package)** | `nft-boost-pack-1.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 2 (Frost Boost Package)** | `nft-boost-pack-2.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
 | **NFT Card 3 (Gold Boost Package)** | `nft-boost-pack-3.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
@@ -21,5 +22,7 @@ Upload or replace your images directly inside this `public/images/` directory (o
 | **Task: Visit DeDust Icon** | `task-dedust.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **Task: Visit STON.fi Icon** | `task-stonfi.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 | **TON Connect Manifest Icon** | `ton-icon.webp` | `.webp` (`256 × 256 px`, 1:1) |
+| **Referral Page Hero Logo** | `referral-logo.webp` | Transparent `.webp` (`512 × 512 px`, 1:1) |
+| **Referral +10 BUILD Emblem** | `referral-reward-badge.webp` | Transparent `.webp` (`128 × 128 px`, 1:1) |
 
 All paths are configured in [`src/config/images.ts`](../../src/config/images.ts).
