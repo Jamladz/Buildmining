@@ -19,7 +19,6 @@ import {
   Trophy,
   Clock,
   CheckCircle2,
-  ArrowLeft,
   ArrowRight,
   LogOut,
   Loader2,
@@ -31,7 +30,7 @@ import './types/telegram';
 import type { TelegramWebAppUser } from './types/telegram';
 import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 
-type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'extra_1' | 'extra_2';
+type MainTab = 'mining' | 'tasks' | 'referral' | 'nft';
 
 type BoostPackId = 1 | 2 | 3;
 
@@ -144,6 +143,10 @@ function BuildMiningApp() {
   const [activeTab, setActiveTab] = useState<MainTab>('mining');
   const [tgUser, setTgUser] = useState<TelegramWebAppUser | null>(() => getOfficialTelegramUser());
   const [avatarError, setAvatarError] = useState(false);
+  const [topIcon1Error, setTopIcon1Error] = useState(false);
+  const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
+  const [topIcon2Error, setTopIcon2Error] = useState(false);
+  const [topIcon2UseFallback, setTopIcon2UseFallback] = useState(false);
   const [logoError, setLogoError] = useState(false);
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
   const [nftImgError, setNftImgError] = useState(false);
@@ -402,7 +405,7 @@ function BuildMiningApp() {
   return (
     <div className="min-h-screen bg-[#05080f] text-slate-100 flex flex-col justify-between selection:bg-amber-500/30 selection:text-amber-200">
       {/* Main Responsive Shell: Mobile-native feel on phones, centered high-craft frame on larger screens */}
-      <div className="w-full max-w-md mx-auto min-h-screen flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative pb-20 overflow-hidden shadow-[0_0_80px_rgba(0,0,0,0.85)]">
+      <div className="w-full max-w-md mx-auto min-h-screen flex flex-col justify-between border-x border-white/[0.06] bg-[#070b14] relative pt-14 pb-20 overflow-x-clip shadow-[0_0_80px_rgba(0,0,0,0.85)]">
         {/* Subtle Ambient Background Lighting */}
         <div
           aria-hidden="true"
@@ -417,8 +420,8 @@ function BuildMiningApp() {
           }`}
         />
 
-        {/* 1. TOP HEADER: App Name ("Build Mining") + TON Connect Wallet Button */}
-        <header className="sticky top-0 z-30 h-14 px-4 bg-[#070b14]/85 backdrop-blur-xl border-b border-white/[0.06] flex items-center justify-between gap-4">
+        {/* 1. FIXED TOP HEADER: App Name ("Build Mining") + TON Connect Wallet Button */}
+        <header className="fixed top-0 left-0 right-0 z-40 max-w-md mx-auto h-14 px-4 bg-[#070b14]/90 backdrop-blur-xl border-b border-white/[0.07] border-x border-x-white/[0.06] flex items-center justify-between gap-4 shadow-[0_6px_20px_rgba(0,0,0,0.35)]">
           {/* Brand Wordmark */}
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="font-display text-[17px] font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-amber-200/90 bg-clip-text text-transparent whitespace-nowrap shrink-0">
@@ -508,30 +511,64 @@ function BuildMiningApp() {
               </div>
             </div>
 
-            {/* Side B: Two Frameless Icons for future pages */}
-            <div className="flex items-center gap-1 shrink-0">
+            {/* Side B: Two Frameless Custom Icon Images (no pages yet — to be added later) */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  triggerHaptic('light');
-                  setActiveTab('extra_1');
-                }}
-                aria-label="Leaderboard (Coming Soon)"
+                onClick={() => triggerHaptic('light')}
+                aria-label="Top Action 1"
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-300 hover:text-amber-400 transition-all duration-150 active:scale-90 cursor-pointer"
               >
-                <Trophy className="w-5 h-5" />
+                {!topIcon1Error ? (
+                  <img
+                    src={
+                      topIcon1UseFallback
+                        ? APP_IMAGES.topIcon1.fallback
+                        : APP_IMAGES.topIcon1.primary
+                    }
+                    alt="Top Action Icon 1"
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (!topIcon1UseFallback) {
+                        setTopIcon1UseFallback(true);
+                      } else {
+                        setTopIcon1Error(true);
+                      }
+                    }}
+                    className="w-7 h-7 object-contain select-none"
+                  />
+                ) : (
+                  <Trophy className="w-5 h-5" />
+                )}
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  triggerHaptic('light');
-                  setActiveTab('extra_2');
-                }}
-                aria-label="Notifications (Coming Soon)"
+                onClick={() => triggerHaptic('light')}
+                aria-label="Top Action 2"
                 className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-300 hover:text-amber-400 transition-all duration-150 active:scale-90 cursor-pointer"
               >
-                <Bell className="w-5 h-5" />
+                {!topIcon2Error ? (
+                  <img
+                    src={
+                      topIcon2UseFallback
+                        ? APP_IMAGES.topIcon2.fallback
+                        : APP_IMAGES.topIcon2.primary
+                    }
+                    alt="Top Action Icon 2"
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (!topIcon2UseFallback) {
+                        setTopIcon2UseFallback(true);
+                      } else {
+                        setTopIcon2Error(true);
+                      }
+                    }}
+                    className="w-7 h-7 object-contain select-none"
+                  />
+                ) : (
+                  <Bell className="w-5 h-5" />
+                )}
               </button>
             </div>
           </section>
@@ -1336,20 +1373,6 @@ function BuildMiningApp() {
                 />
               ))}
             </section>
-          )}
-
-          {/* Future pages for the two sub-header icons */}
-          {(activeTab === 'extra_1' || activeTab === 'extra_2') && (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-16 gap-4">
-              <button
-                type="button"
-                onClick={() => setActiveTab('mining')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-slate-200 text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Mining</span>
-              </button>
-            </div>
           )}
         </main>
 
