@@ -82,14 +82,16 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/nft-boost-pack-5.webp',
     fileName: 'nft-boost-pack-5.webp',
   },
-  /** Second slider card image slot */
+  /** Second slider card: Orange "Invite Friends & Earn 10 BUILD" referral promo card */
   sliderCard2: {
     primary: '/images/slider-card-2.webp',
+    fallback: '/src/assets/images/slider-card-2.webp',
     fileName: 'slider-card-2.webp',
   },
-  /** Third slider card image slot */
+  /** Third slider card: Green "Withdraw BUILD to TON Wallet" promo card */
   sliderCard3: {
     primary: '/images/slider-card-3.webp',
+    fallback: '/src/assets/images/slider-card-3.webp',
     fileName: 'slider-card-3.webp',
   },
   /** Fourth slider card image slot */

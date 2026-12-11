@@ -453,6 +453,8 @@ function BuildMiningApp() {
   const [logoCandidateIdx, setLogoCandidateIdx] = useState(0);
   const [nftImgError, setNftImgError] = useState(false);
   const [nftImgUseFallback, setNftImgUseFallback] = useState(false);
+  const [slider2ImgStage, setSlider2ImgStage] = useState<0 | 1 | 2 | 3>(0);
+  const [slider3ImgStage, setSlider3ImgStage] = useState<0 | 1 | 2 | 3>(0);
   const [freeStarterImgError, setFreeStarterImgError] = useState(false);
   const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
@@ -2070,19 +2072,285 @@ function BuildMiningApp() {
                       </div>
                     </div>
 
-                    {/* Slides 2, 3, 4: Sleek Glassmorphic Empty Display Cards ready for upcoming content */}
-                    {[1, 2, 3].map((cardIdx) => (
+                    {/* Slide 2: Orange — Invite Friends & Earn 10 BUILD + Invite Now with Arrow + Unframed Top-Breakout Transparent Image */}
+                    <div
+                      className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        activeCardIndex === 1
+                          ? 'scale-100 opacity-100'
+                          : 'scale-[0.95] opacity-60'
+                      }`}
+                    >
                       <div
-                        key={cardIdx}
-                        className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                          activeCardIndex === cardIdx
-                            ? 'scale-100 opacity-100'
-                            : 'scale-[0.95] opacity-60'
-                        }`}
+                        onClick={() => {
+                          if (suppressCardClickRef.current) return;
+                          triggerHaptic('medium');
+                          setActiveCardIndex(1);
+                          setActiveTab('referral');
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveTab('referral');
+                          }
+                        }}
+                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#C2410C_0%,#EA580C_48%,#FB923C_100%)] border border-orange-200/40 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(234,88,12,0.5),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
                       >
-                        <div className="w-full min-h-[118px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] p-4 flex flex-col justify-between transition-colors" />
+                        {/* White Twinkling Stars Background Layer */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                        >
+                          <div className="absolute -top-12 -left-12 w-40 h-40 rounded-full bg-white/15 blur-2xl" />
+                          <svg
+                            className="animate-star-twinkle-1 absolute top-2.5 left-3 w-3.5 h-3.5 text-white/85 drop-shadow-[0_0_4px_rgba(255,255,255,0.7)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute top-4 left-[38%] w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-3 absolute bottom-3 left-[46%] w-3 h-3 text-white/85 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-4 absolute top-2.5 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-6 absolute top-1/2 left-[24%] w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute top-3 right-3 w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-1 absolute bottom-2.5 right-4 w-3 h-3 text-white/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                        </div>
+
+                        {/* Left Content: Heading + "Invite Now" with Arrow */}
+                        <div className="flex flex-col justify-between items-start space-y-2.5 text-left flex-1 min-w-0 z-10 pr-32 sm:pr-36">
+                          <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                            Invite Friends &amp; Earn 10 BUILD
+                          </h3>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#C2410C] bg-white hover:bg-orange-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
+                            <span>Invite Now</span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
+
+                        {/* Side Unframed Transparent Image: Breaking out above the top edge */}
+                        <div className="absolute -top-7 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                          {slider2ImgStage < 3 ? (
+                            <img
+                              src={
+                                slider2ImgStage === 0
+                                  ? APP_IMAGES.sliderCard2.primary
+                                  : slider2ImgStage === 1
+                                    ? APP_IMAGES.sliderCard2.fallback
+                                    : APP_IMAGES.referralLogo.primary
+                              }
+                              alt="Invite Friends and Earn BUILD"
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                setSlider2ImgStage((prev) =>
+                                  prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3
+                                );
+                              }}
+                              className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <Gift className="w-16 h-16 text-amber-200 drop-shadow-md" />
+                          )}
+                        </div>
                       </div>
-                    ))}
+                    </div>
+
+                    {/* Slide 3: Green — Withdraw BUILD to TON Wallet + Withdraw Now with Arrow + Unframed Top-Breakout Transparent Image */}
+                    <div
+                      className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        activeCardIndex === 2
+                          ? 'scale-100 opacity-100'
+                          : 'scale-[0.95] opacity-60'
+                      }`}
+                    >
+                      <div
+                        onClick={() => {
+                          if (suppressCardClickRef.current) return;
+                          setActiveCardIndex(2);
+                          openWithdrawSheet();
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openWithdrawSheet();
+                          }
+                        }}
+                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#047857_0%,#10B981_50%,#34D399_100%)] border border-emerald-200/40 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(16,185,129,0.48),inset_0_1px_1px_rgba(255,255,255,0.35)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                      >
+                        {/* White Twinkling Stars Background Layer */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                        >
+                          <div className="absolute -top-12 -left-12 w-40 h-40 rounded-full bg-white/15 blur-2xl" />
+                          <svg
+                            className="animate-star-twinkle-1 absolute top-2.5 left-3 w-3.5 h-3.5 text-white/85 drop-shadow-[0_0_4px_rgba(255,255,255,0.7)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute top-4 left-[38%] w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-3 absolute bottom-3 left-[46%] w-3 h-3 text-white/85 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-4 absolute top-2.5 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.9)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.75)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-6 absolute top-1/2 left-[24%] w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/80"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute top-3 right-3 w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-1 absolute bottom-2.5 right-4 w-3 h-3 text-white/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                        </div>
+
+                        {/* Left Content: Heading + "Withdraw Now" with Arrow */}
+                        <div className="flex flex-col justify-between items-start space-y-2.5 text-left flex-1 min-w-0 z-10 pr-32 sm:pr-36">
+                          <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                            Withdraw BUILD to TON Wallet
+                          </h3>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#047857] bg-white hover:bg-emerald-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
+                            <span>Withdraw Now</span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
+
+                        {/* Side Unframed Transparent Image: Breaking out above the top edge */}
+                        <div className="absolute -top-7 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                          {slider3ImgStage < 3 ? (
+                            <img
+                              src={
+                                slider3ImgStage === 0
+                                  ? APP_IMAGES.sliderCard3.primary
+                                  : slider3ImgStage === 1
+                                    ? APP_IMAGES.sliderCard3.fallback
+                                    : APP_IMAGES.profileWithdrawCard.primary
+                              }
+                              alt="Withdraw BUILD to TON Wallet"
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                setSlider3ImgStage((prev) =>
+                                  prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3
+                                );
+                              }}
+                              className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <Wallet className="w-16 h-16 text-emerald-100 drop-shadow-md" />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Slide 4: Sleek Glassmorphic Empty Display Card ready for upcoming content */}
+                    <div
+                      className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        activeCardIndex === 3
+                          ? 'scale-100 opacity-100'
+                          : 'scale-[0.95] opacity-60'
+                      }`}
+                    >
+                      <div className="w-full min-h-[118px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] p-4 flex flex-col justify-between transition-colors" />
+                    </div>
                   </div>
                 </div>
 
@@ -2435,8 +2703,8 @@ function BuildMiningApp() {
                     className="w-full py-3.5 border-b border-white/[0.07] flex items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                      {/* Frameless Custom Website Icon */}
-                      <div className="w-11 h-11 flex items-center justify-center shrink-0">
+                      {/* Circular Framed Custom Website Icon (DeDust & STON.fi) */}
+                      <div className="w-11 h-11 rounded-full overflow-hidden border border-white/20 bg-white/[0.04] ring-1 ring-sky-400/20 shadow-[0_4px_12px_rgba(0,0,0,0.35)] flex items-center justify-center shrink-0">
                         {!hasIconError ? (
                           <img
                             src={useIconFallback ? task.imageFallback : task.imagePrimary}
@@ -2455,10 +2723,10 @@ function BuildMiningApp() {
                                 }));
                               }
                             }}
-                            className="w-11 h-11 object-contain select-none"
+                            className="w-full h-full object-cover rounded-full select-none"
                           />
                         ) : (
-                          <Globe className="w-8 h-8 text-sky-400" />
+                          <Globe className="w-6 h-6 text-sky-400" />
                         )}
                       </div>
 
@@ -4384,27 +4652,27 @@ function BuildMiningApp() {
                   )}
                 </div>
 
-                {/* Top Drag Handle + Close Button */}
-                <div className="relative z-10 w-full flex items-center justify-center mb-2">
-                  <span
-                    aria-hidden="true"
-                    className={`w-10 h-1 rounded-full ${
-                      selectedSheetMeta.isLightHeader ? 'bg-slate-900/20' : 'bg-white/40'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={closeBoostPackSheet}
-                    aria-label="Close package details"
-                    className={`absolute right-0 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer ${
-                      selectedSheetMeta.isLightHeader
-                        ? 'bg-slate-900/10 hover:bg-slate-900/15 text-slate-800'
-                        : 'bg-black/25 hover:bg-black/40 text-white'
-                    }`}
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                {/* Top Drag Handle */}
+                <span
+                  aria-hidden="true"
+                  className={`relative z-10 w-10 h-1 rounded-full mt-0.5 mb-3 ${
+                    selectedSheetMeta.isLightHeader ? 'bg-slate-900/20' : 'bg-white/40'
+                  }`}
+                />
+
+                {/* Top-Right Close Button — Concentrically Inset Inside Sheet Corner */}
+                <button
+                  type="button"
+                  onClick={closeBoostPackSheet}
+                  aria-label="Close package details"
+                  className={`absolute top-4 right-4 z-20 w-9 h-9 rounded-full flex items-center justify-center backdrop-blur-md border shadow-sm transition-all duration-150 active:scale-90 cursor-pointer ${
+                    selectedSheetMeta.isLightHeader
+                      ? 'bg-slate-900/10 hover:bg-slate-900/15 border-slate-900/15 text-slate-800'
+                      : 'bg-black/25 hover:bg-black/40 border-white/20 text-white'
+                  }`}
+                >
+                  <X className="w-4 h-4 stroke-[2.25]" />
+                </button>
 
                 {/* Prominent Centered Transparent Package Image */}
                 <div className="relative z-10 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center">
@@ -4637,18 +4905,18 @@ function BuildMiningApp() {
                   </svg>
                 </div>
 
-                {/* Top Drag Handle + Close Button */}
-                <div className="relative z-10 w-full flex items-center justify-center mb-2">
-                  <span aria-hidden="true" className="w-10 h-1 rounded-full bg-white/40" />
-                  <button
-                    type="button"
-                    onClick={closeWithdrawSheet}
-                    aria-label="Close withdraw sheet"
-                    className="absolute right-0 top-1/2 -translate-y-1/2 min-w-[36px] min-h-[36px] rounded-full bg-black/25 hover:bg-black/40 text-white flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+                {/* Top Drag Handle */}
+                <span aria-hidden="true" className="relative z-10 w-10 h-1 rounded-full mt-0.5 mb-3 bg-white/40" />
+
+                {/* Top-Right Close Button — Concentrically Inset Inside Sheet Corner */}
+                <button
+                  type="button"
+                  onClick={closeWithdrawSheet}
+                  aria-label="Close withdraw sheet"
+                  className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-black/25 hover:bg-black/40 backdrop-blur-md border border-white/20 text-white shadow-sm flex items-center justify-center transition-all duration-150 active:scale-90 cursor-pointer"
+                >
+                  <X className="w-4 h-4 stroke-[2.25]" />
+                </button>
 
                 {/* Prominent Centered Transparent Logo */}
                 <div className="relative z-10 w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
