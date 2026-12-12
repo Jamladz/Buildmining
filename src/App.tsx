@@ -5633,11 +5633,11 @@ function BuildMiningApp() {
 
               {/* LOWER SECTION: App Dark Background with Rounded Top Corners + Centered Rotating Hourglass + Results Coming Soon */}
               <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-12 pb-10 flex flex-col items-center justify-center text-center shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
-                {/* Frameless Larger Animated Hourglass over Subtle Ambient Golden Glow */}
+                {/* Frameless Animated Hourglass over Subtle Ambient Golden Glow */}
                 <div className="relative flex items-center justify-center">
                   <div
                     aria-hidden="true"
-                    className="absolute w-36 h-36 rounded-full bg-amber-400/18 blur-2xl animate-pulse pointer-events-none"
+                    className="absolute w-24 h-24 rounded-full bg-amber-400/18 blur-2xl animate-pulse pointer-events-none"
                   />
                   {contestHourglassStage < 2 ? (
                     <img
@@ -5653,10 +5653,10 @@ function BuildMiningApp() {
                           prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
                         );
                       }}
-                      className="relative w-28 h-28 sm:w-32 sm:h-32 object-contain drop-shadow-[0_0_18px_rgba(251,191,36,0.55)] select-none"
+                      className="relative w-16 h-16 sm:w-20 sm:h-20 object-contain drop-shadow-[0_0_16px_rgba(251,191,36,0.5)] select-none"
                     />
                   ) : (
-                    <Hourglass className="relative w-20 h-20 text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.65)] animate-hourglass-flip" />
+                    <Hourglass className="relative w-12 h-12 text-amber-300 drop-shadow-[0_0_16px_rgba(251,191,36,0.6)] animate-hourglass-flip" />
                   )}
                 </div>
 
