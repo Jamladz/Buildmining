@@ -38,6 +38,7 @@ import {
   Wallet,
   ArrowUpRight,
   History,
+  Hourglass,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
@@ -57,7 +58,7 @@ import {
 } from './lib/firebase';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile';
+type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile' | 'contest';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
 type SheetPackId = 'free' | 'referral' | BoostPackId;
@@ -502,6 +503,9 @@ function BuildMiningApp() {
   const [nftImgUseFallback, setNftImgUseFallback] = useState(false);
   const [slider2ImgStage, setSlider2ImgStage] = useState<0 | 1 | 2 | 3>(0);
   const [slider3ImgStage, setSlider3ImgStage] = useState<0 | 1 | 2 | 3>(0);
+  const [slider4ImgStage, setSlider4ImgStage] = useState<0 | 1 | 2>(0);
+  const [contestLogoStage, setContestLogoStage] = useState<0 | 1 | 2>(0);
+  const [contestHourglassStage, setContestHourglassStage] = useState<0 | 1 | 2>(0);
   const [freeStarterImgError, setFreeStarterImgError] = useState(false);
   const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
@@ -2633,7 +2637,7 @@ function BuildMiningApp() {
                       </div>
                     </div>
 
-                    {/* Slide 4: Sleek Glassmorphic Empty Display Card ready for upcoming content */}
+                    {/* Slide 4: Golden — Referral Contest + View Contest with Arrow + Unframed Top-Breakout Golden Emblem */}
                     <div
                       className={`w-full shrink-0 px-0.5 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                         activeCardIndex === 3
@@ -2641,7 +2645,133 @@ function BuildMiningApp() {
                           : 'scale-[0.95] opacity-60'
                       }`}
                     >
-                      <div className="w-full min-h-[118px] rounded-2xl bg-gradient-to-b from-white/[0.045] to-white/[0.015] border border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] p-4 flex flex-col justify-between transition-colors" />
+                      <div
+                        onClick={() => {
+                          if (suppressCardClickRef.current) return;
+                          triggerHaptic('medium');
+                          setActiveCardIndex(3);
+                          setActiveTab('contest');
+                        }}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveCardIndex(3);
+                            setActiveTab('contest');
+                          }
+                        }}
+                        className="group relative overflow-visible w-full min-h-[118px] rounded-2xl bg-[linear-gradient(135deg,#8F5400_0%,#D48806_46%,#FACC15_100%)] border border-amber-200/55 px-4 py-3.5 flex items-center justify-between gap-2 shadow-[0_10px_28px_-6px_rgba(245,158,11,0.52),inset_0_1px_1px_rgba(255,255,255,0.45)] cursor-pointer active:scale-[0.99] transition-all duration-150"
+                      >
+                        {/* White & Gold Twinkling Stars Background Layer */}
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none z-0"
+                        >
+                          <div className="absolute -top-12 -left-12 w-40 h-40 rounded-full bg-yellow-100/20 blur-2xl" />
+                          <svg
+                            className="animate-star-twinkle-1 absolute top-2.5 left-3 w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.8)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute top-4 left-[38%] w-4 h-4 text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-3 absolute bottom-3 left-[46%] w-3 h-3 text-amber-50/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.8)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-4 absolute top-2.5 right-[34%] w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute bottom-4 right-[30%] w-3.5 h-3.5 text-white/90 drop-shadow-[0_0_5px_rgba(255,255,255,0.8)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-6 absolute top-1/2 left-[24%] w-2.5 h-2.5 text-amber-50/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-2 absolute bottom-2.5 left-28 w-2.5 h-2.5 text-white/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-5 absolute top-3 right-3 w-4 h-4 text-white/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                          </svg>
+                          <svg
+                            className="animate-star-twinkle-1 absolute bottom-2.5 right-4 w-3 h-3 text-white/85"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                          >
+                            <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                          </svg>
+                        </div>
+
+                        {/* Left Content: Heading + "View Contest" with Arrow */}
+                        <div className="flex flex-col justify-between items-start space-y-2.5 text-left flex-1 min-w-0 z-10 pr-32 sm:pr-36">
+                          <h3 className="font-display text-[15px] sm:text-base font-bold text-white leading-snug tracking-tight drop-shadow-sm">
+                            Referral Contest &amp; Top Rewards
+                          </h3>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8F5400] bg-white hover:bg-amber-50 px-3.5 py-1.5 rounded-xl shadow-sm transition-all whitespace-nowrap">
+                            <span>View Contest</span>
+                            <ArrowRight className="w-3.5 h-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5" />
+                          </span>
+                        </div>
+
+                        {/* Side Unframed Transparent Image / Gleaming Golden Trophy Emblem */}
+                        <div className="absolute -top-7 right-1 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                          {slider4ImgStage < 2 ? (
+                            <img
+                              src={
+                                slider4ImgStage === 0
+                                  ? APP_IMAGES.sliderCard4.primary
+                                  : APP_IMAGES.sliderCard4.fallback
+                              }
+                              alt="Referral Contest"
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                setSlider4ImgStage((prev) =>
+                                  prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                                );
+                              }}
+                              className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700 border-2 border-yellow-100/75 flex items-center justify-center shadow-[0_16px_30px_rgba(0,0,0,0.42),inset_0_2px_4px_rgba(255,255,255,0.7)] transition-transform duration-300 group-hover:scale-[1.04]">
+                              <div className="absolute inset-1.5 rounded-[22px] bg-gradient-to-b from-white/25 to-transparent pointer-events-none" />
+                              <Trophy className="w-12 h-12 sm:w-14 sm:h-14 text-white drop-shadow-[0_6px_12px_rgba(120,53,15,0.55)]" />
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -5074,6 +5204,198 @@ function BuildMiningApp() {
                     </div>
                   )}
                 </div>
+              </div>
+            </section>
+          )}
+
+          {/* REFERRAL CONTEST PAGE: Golden Starfield Upper Hero + Emblem + Rounded App-Colored Lower Results Coming Soon Section */}
+          {activeTab === 'contest' && (
+            <section
+              aria-label="Referral Contest"
+              className="flex-1 flex flex-col -mx-4 -mt-4 -mb-4"
+            >
+              {/* UPPER SECTION: Royal Golden Gradient + Harmonious Twinkling Stars + Centered Contest Emblem */}
+              <div className="relative overflow-hidden px-5 pt-10 pb-14 flex flex-col items-center text-center bg-[linear-gradient(135deg,#8A5200_0%,#D48806_45%,#FACC15_100%)]">
+                {/* Back Button to Mining Page */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setActiveTab('mining');
+                  }}
+                  aria-label="Back to Mining"
+                  className="absolute top-4 left-4 z-20 min-w-[38px] min-h-[38px] rounded-full bg-black/20 hover:bg-black/30 backdrop-blur-md border border-white/25 flex items-center justify-center text-white transition-all duration-150 active:scale-90 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+
+                {/* Harmonious Twinkling Stars Layer */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 pointer-events-none z-0 overflow-hidden"
+                >
+                  <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-64 h-64 rounded-full bg-yellow-100/25 blur-3xl" />
+                  <svg
+                    className="animate-star-twinkle-1 absolute top-6 left-16 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-7 right-8 w-5 h-5 text-white drop-shadow-[0_0_8px_rgba(255,255,255,0.95)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-3 absolute top-20 left-8 w-3.5 h-3.5 text-amber-50/90 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute top-24 right-12 w-3.5 h-3.5 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute bottom-14 left-10 w-4 h-4 text-white drop-shadow-[0_0_7px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-6 absolute bottom-12 right-8 w-3.5 h-3.5 text-amber-50/95 drop-shadow-[0_0_6px_rgba(255,255,255,0.9)]"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-2 absolute top-14 left-[27%] w-2.5 h-2.5 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-5 absolute top-12 right-[26%] w-2.5 h-2.5 text-white/90"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-1 absolute bottom-16 left-[24%] w-2.5 h-2.5 text-white/80"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                  <svg
+                    className="animate-star-twinkle-4 absolute bottom-16 right-[23%] w-3 h-3 text-white/85"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                  </svg>
+                </div>
+
+                {/* Centered Contest Logo / Emblem */}
+                <div className="relative z-10 w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center">
+                  {contestLogoStage < 2 ? (
+                    <img
+                      src={
+                        contestLogoStage === 0
+                          ? APP_IMAGES.contestLogo.primary
+                          : APP_IMAGES.contestLogo.fallback
+                      }
+                      alt="Referral Contest Emblem"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        setContestLogoStage((prev) =>
+                          prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                        );
+                      }}
+                      className="w-full h-full object-contain drop-shadow-[0_16px_28px_rgba(0,0,0,0.42)] select-none"
+                    />
+                  ) : (
+                    <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[30px] bg-white/20 backdrop-blur-md border-2 border-yellow-100/55 flex items-center justify-center shadow-[0_18px_38px_rgba(120,53,15,0.48),inset_0_2px_4px_rgba(255,255,255,0.6)]">
+                      <div className="absolute -top-2.5 right-2 w-7 h-7 rounded-full bg-gradient-to-br from-yellow-200 to-amber-500 border border-white/70 flex items-center justify-center shadow-md">
+                        <Crown className="w-3.5 h-3.5 text-amber-950" />
+                      </div>
+                      <Trophy className="w-12 h-12 sm:w-14 sm:h-14 text-white drop-shadow-[0_6px_14px_rgba(120,53,15,0.45)]" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Hero Title & Subtitle */}
+                <h1 className="relative z-10 font-display text-2xl font-bold text-white tracking-tight mt-3 drop-shadow-sm">
+                  Referral Contest
+                </h1>
+                <p className="relative z-10 text-xs text-amber-50/95 mt-1 max-w-[265px] leading-relaxed">
+                  Invite friends to climb the leaderboard and compete for exclusive BUILD prizes
+                </p>
+              </div>
+
+              {/* LOWER SECTION: App Dark Background with Rounded Top Corners + Centered Rotating Hourglass + Results Coming Soon */}
+              <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-12 pb-10 flex flex-col items-center justify-center text-center shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
+                {/* Ambient Golden Radial Glow behind Hourglass */}
+                <div className="relative flex items-center justify-center">
+                  <div
+                    aria-hidden="true"
+                    className="absolute w-32 h-32 rounded-full bg-amber-400/18 blur-2xl animate-pulse pointer-events-none"
+                  />
+                  <div className="relative w-20 h-20 rounded-3xl bg-gradient-to-b from-amber-400/18 via-amber-500/10 to-amber-600/[0.04] border border-amber-400/35 flex items-center justify-center shadow-[0_12px_34px_-6px_rgba(245,158,11,0.35),inset_0_1px_1px_rgba(255,255,255,0.22)]">
+                    {contestHourglassStage < 2 ? (
+                      <img
+                        src={
+                          contestHourglassStage === 0
+                            ? APP_IMAGES.contestHourglass.primary
+                            : APP_IMAGES.contestHourglass.fallback
+                        }
+                        alt="Contest Results Hourglass"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setContestHourglassStage((prev) =>
+                            prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                          );
+                        }}
+                        className="w-12 h-12 object-contain drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] select-none animate-hourglass-flip"
+                      />
+                    ) : (
+                      <Hourglass className="w-9 h-9 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] animate-hourglass-flip" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Professional Results Coming Soon Copy */}
+                <h2 className="font-display text-xl sm:text-[22px] font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-300 to-yellow-200 bg-clip-text text-transparent mt-6">
+                  Results Coming Soon
+                </h2>
+                <p className="text-xs sm:text-[13px] text-slate-400 leading-relaxed max-w-[280px] mt-2.5">
+                  Contest standings and top referral winners are being verified and will be published here shortly.
+                </p>
+
+                {/* Direct CTA to Keep Inviting Friends */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('medium');
+                    setActiveTab('referral');
+                  }}
+                  className="mt-6 min-h-[42px] px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 bg-gradient-to-r from-[#D48806] via-[#F59E0B] to-[#FACC15] hover:brightness-105 text-slate-950 shadow-[0_10px_24px_-6px_rgba(245,158,11,0.5),inset_0_1px_0_rgba(255,255,255,0.5)] active:scale-[0.97] transition-all cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 shrink-0" />
+                  <span>Invite More Friends</span>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                </button>
               </div>
             </section>
           )}

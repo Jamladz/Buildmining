@@ -102,10 +102,23 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/slider-card-3.webp',
     fileName: 'slider-card-3.webp',
   },
-  /** Fourth slider card image slot */
+  /** Fourth slider card: Golden "Referral Contest" promo card */
   sliderCard4: {
     primary: '/images/slider-card-4.webp',
+    fallback: '/src/assets/images/slider-card-4.webp',
     fileName: 'slider-card-4.webp',
+  },
+  /** Referral Contest Page — Centered Hero Emblem in Golden Starfield Header */
+  contestLogo: {
+    primary: '/images/contest-logo.webp',
+    fallback: '/src/assets/images/contest-logo.webp',
+    fileName: 'contest-logo.webp',
+  },
+  /** Referral Contest Page — Rotating Hourglass Image in Results Coming Soon Section */
+  contestHourglass: {
+    primary: '/images/contest-hourglass.webp',
+    fallback: '/src/assets/images/contest-hourglass.webp',
+    fileName: 'contest-hourglass.webp',
   },
   /** Top Sub-Header Action Icon 1 (frameless transparent image) */
   topIcon1: {
