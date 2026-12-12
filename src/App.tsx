@@ -582,6 +582,7 @@ function BuildMiningApp() {
   const [slider4ImgStage, setSlider4ImgStage] = useState<0 | 1 | 2>(0);
   const [contestLogoStage, setContestLogoStage] = useState<0 | 1 | 2>(0);
   const [contestHourglassStage, setContestHourglassStage] = useState<0 | 1 | 2>(0);
+  const [miningActiveClockStage, setMiningActiveClockStage] = useState<0 | 1 | 2>(0);
   const [freeStarterImgError, setFreeStarterImgError] = useState(false);
   const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
@@ -3136,7 +3137,25 @@ function BuildMiningApp() {
                 >
                   {miningMetrics.isMining ? (
                     <>
-                      <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+                      {miningActiveClockStage < 2 ? (
+                        <img
+                          src={
+                            miningActiveClockStage === 0
+                              ? APP_IMAGES.miningActiveClock.primary
+                              : APP_IMAGES.miningActiveClock.fallback
+                          }
+                          alt="Mining Active Clock"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            setMiningActiveClockStage((prev) =>
+                              prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                            );
+                          }}
+                          className="w-6 h-6 object-contain shrink-0 select-none"
+                        />
+                      ) : (
+                        <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+                      )}
                       <span>Mining Active</span>
                       <span aria-hidden="true" className="text-slate-500">
                         ·

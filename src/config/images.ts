@@ -5,6 +5,7 @@
  * (or `/src/assets/images/`) using the exact filenames listed below when uploading to GitHub:
  *
  * 1. Main Center Animated GIF Logo: /public/images/build-mining-logo.gif
+ * 1b. Mining Active Clock GIF Icon: /public/images/mining-active-clock.gif
  * 2. Slider Card 1 (NFT Booster):   /public/images/nft-card-booster.webp
  * 3. Slider Card 2 Banner:          /public/images/slider-card-2.webp
  * 4. Slider Card 3 Banner:          /public/images/slider-card-3.webp
@@ -41,6 +42,12 @@ export const APP_IMAGES = {
     primary: '/images/build-mining-logo.gif',
     fallback: '/src/assets/images/build-mining-logo.gif',
     fileName: 'build-mining-logo.gif',
+  },
+  /** Animated GIF clock icon displayed beside "Mining Active" on the Mining page */
+  miningActiveClock: {
+    primary: '/images/mining-active-clock.gif',
+    fallback: '/src/assets/images/mining-active-clock.gif',
+    fileName: 'mining-active-clock.gif',
   },
   /** First slider card: Telegram Blue "Buy NFT Card to Boost Mining" */
   nftBoosterCard: {
