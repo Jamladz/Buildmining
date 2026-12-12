@@ -583,6 +583,7 @@ function BuildMiningApp() {
   const [contestLogoStage, setContestLogoStage] = useState<0 | 1 | 2>(0);
   const [contestHourglassStage, setContestHourglassStage] = useState<0 | 1 | 2>(0);
   const [miningActiveClockStage, setMiningActiveClockStage] = useState<0 | 1 | 2>(0);
+  const [referralEmptyIconStage, setReferralEmptyIconStage] = useState<0 | 1 | 2>(0);
   const [freeStarterImgError, setFreeStarterImgError] = useState(false);
   const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
@@ -3771,9 +3772,27 @@ function BuildMiningApp() {
                     </div>
                   ) : (
                     <div className="rounded-2xl bg-white/[0.02] border border-white/[0.06] px-4 py-8 flex flex-col items-center justify-center text-center space-y-2">
-                      <div className="w-11 h-11 rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400">
-                        <UserPlus className="w-5 h-5" />
-                      </div>
+                      {referralEmptyIconStage < 2 ? (
+                        <img
+                          src={
+                            referralEmptyIconStage === 0
+                              ? APP_IMAGES.referralEmptyIcon.primary
+                              : APP_IMAGES.referralEmptyIcon.fallback
+                          }
+                          alt="No invited friends yet"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            setReferralEmptyIconStage((prev) =>
+                              prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                            );
+                          }}
+                          className="w-16 h-16 object-contain select-none"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400">
+                          <UserPlus className="w-5 h-5" />
+                        </div>
+                      )}
                       <p className="font-display text-sm font-semibold text-slate-200">
                         No invited friends yet
                       </p>

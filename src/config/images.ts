@@ -26,6 +26,7 @@
  * 18. App TON Connect Icon:         /public/images/ton-icon.webp
  * 19. Referral Hero Logo:           /public/images/referral-logo.gif
  * 20. Referral +10 BUILD Emblem:    /public/images/referral-reward-badge.webp
+ * 20b. Referral Empty State Icon:   /public/images/referral-empty-icon.gif
  * 21. Profile Withdraw Card Image:  /public/images/profile-withdraw-card.webp
  * 22. Profile Withdraw History Art: /public/images/profile-withdraw-history.webp
  */
@@ -174,6 +175,12 @@ export const APP_IMAGES = {
     primary: '/images/referral-reward-badge.webp',
     fallback: '/src/assets/images/referral-reward-badge.webp',
     fileName: 'referral-reward-badge.webp',
+  },
+  /** Referral Page — Animated GIF Icon for "No invited friends yet" Empty State */
+  referralEmptyIcon: {
+    primary: '/images/referral-empty-icon.gif',
+    fallback: '/src/assets/images/referral-empty-icon.gif',
+    fileName: 'referral-empty-icon.gif',
   },
   /** Profile Page — Blue Balance & Withdraw Card + Half-Page Sheet Transparent Image */
   profileWithdrawCard: {
