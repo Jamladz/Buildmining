@@ -6,6 +6,7 @@
  *
  * 1. Main Center Animated GIF Logo: /public/images/build-mining-logo.gif
  * 1b. Mining Active Clock GIF Icon: /public/images/mining-active-clock.gif
+ * 1c. BUILD Live Price Card Image:  /public/images/build-price-card.webp
  * 2. Slider Card 1 (NFT Booster):   /public/images/nft-card-booster.webp
  * 3. Slider Card 2 Banner:          /public/images/slider-card-2.webp
  * 4. Slider Card 3 Banner:          /public/images/slider-card-3.webp
@@ -49,6 +50,12 @@ export const APP_IMAGES = {
     primary: '/images/mining-active-clock.gif',
     fallback: '/src/assets/images/mining-active-clock.gif',
     fileName: 'mining-active-clock.gif',
+  },
+  /** Live BUILD/TON Price Card side transparent image below Mining Active */
+  buildPriceCard: {
+    primary: '/images/build-price-card.webp',
+    fallback: '/src/assets/images/build-price-card.webp',
+    fileName: 'build-price-card.webp',
   },
   /** First slider card: Telegram Blue "Buy NFT Card to Boost Mining" */
   nftBoosterCard: {

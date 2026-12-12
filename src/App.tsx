@@ -39,11 +39,19 @@ import {
   ArrowUpRight,
   History,
   Hourglass,
+  TrendingUp,
+  TrendingDown,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
 import type { TelegramWebAppUser } from './types/telegram';
 import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
+import {
+  fetchLiveBuildTokenPrice,
+  formatTokenUsdPrice,
+  loadCachedBuildPrice,
+  type BuildTokenMarketData,
+} from './lib/buildPrice';
 import {
   auth,
   createWithdrawalRequest,
@@ -584,6 +592,11 @@ function BuildMiningApp() {
   const [contestHourglassStage, setContestHourglassStage] = useState<0 | 1 | 2>(0);
   const [miningActiveClockStage, setMiningActiveClockStage] = useState<0 | 1 | 2>(0);
   const [referralEmptyIconStage, setReferralEmptyIconStage] = useState<0 | 1 | 2>(0);
+  const [buildPriceCardStage, setBuildPriceCardStage] = useState<0 | 1 | 2 | 3>(0);
+  const [buildMarketData, setBuildMarketData] = useState<BuildTokenMarketData | null>(() =>
+    loadCachedBuildPrice()
+  );
+  const [loadingBuildPrice, setLoadingBuildPrice] = useState(false);
   const [freeStarterImgError, setFreeStarterImgError] = useState(false);
   const [freeStarterImgUseFallback, setFreeStarterImgUseFallback] = useState(false);
   const [hasFreeStarterNft, setHasFreeStarterNft] = useState<boolean>(() => {
@@ -1254,6 +1267,34 @@ function BuildMiningApp() {
     if ((activeTab !== 'referral' && activeTab !== 'nft') || !tgInitialized || !myTelegramId) return;
     void refreshInvitedFriends();
   }, [activeTab, tgInitialized, myTelegramId, refreshInvitedFriends]);
+
+  // Fetch live BUILD token price on the TON network (auto-refreshes every 30s while on Mining page)
+  const refreshBuildTokenPrice = useCallback(async (signal?: AbortSignal) => {
+    setLoadingBuildPrice(true);
+    try {
+      const liveData = await fetchLiveBuildTokenPrice(signal);
+      if (liveData && !signal?.aborted) {
+        setBuildMarketData(liveData);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setLoadingBuildPrice(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'mining') return;
+    const controller = new AbortController();
+    void refreshBuildTokenPrice(controller.signal);
+    const intervalId = window.setInterval(() => {
+      void refreshBuildTokenPrice(controller.signal);
+    }, 30000);
+    return () => {
+      controller.abort();
+      window.clearInterval(intervalId);
+    };
+  }, [activeTab, refreshBuildTokenPrice]);
 
   const handleCopyReferralLink = async () => {
     triggerHaptic('medium');
@@ -3190,6 +3231,170 @@ function BuildMiningApp() {
                     style={{ width: `${miningMetrics.progressPct}%` }}
                   />
                 </div>
+              </div>
+
+              {/* 5. LIVE BUILD TOKEN PRICE CARD ON TON NETWORK */}
+              <div className="w-full pt-6">
+                <a
+                  href={
+                    buildMarketData?.chartUrl ||
+                    'https://dexscreener.com/ton/EQBYnUrIlwBrWqp_rl-VxeSBvTR2VmTfC4ManQ657n_BUILD'
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    triggerHaptic('light');
+                    const url =
+                      buildMarketData?.chartUrl ||
+                      'https://dexscreener.com/ton/EQBYnUrIlwBrWqp_rl-VxeSBvTR2VmTfC4ManQ657n_BUILD';
+                    const webApp = window.Telegram?.WebApp;
+                    if (webApp?.openLink) {
+                      e.preventDefault();
+                      try {
+                        webApp.openLink(url);
+                      } catch {
+                        // fallback to default anchor navigation
+                      }
+                    }
+                  }}
+                  className="group relative overflow-visible w-full min-h-[86px] rounded-2xl bg-[linear-gradient(135deg,#005C9E_0%,#0088CC_52%,#1EB0F6_100%)] border border-sky-200/35 px-4 py-2.5 flex items-center justify-between gap-2 shadow-[0_12px_30px_-8px_rgba(0,136,204,0.48),inset_0_1px_1px_rgba(255,255,255,0.38)] active:scale-[0.99] transition-all duration-150"
+                >
+                  {/* Animated Twinkling Stars Layer matching display cards */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-2xl pointer-events-none z-0 overflow-hidden"
+                  >
+                    <div className="absolute -top-10 -left-8 w-36 h-36 rounded-full bg-white/15 blur-2xl" />
+                    <div className="absolute -bottom-10 -right-6 w-36 h-36 rounded-full bg-cyan-200/20 blur-2xl" />
+                    <svg
+                      className="animate-star-twinkle-1 absolute top-2 left-4 w-3 h-3 text-white drop-shadow-[0_0_5px_rgba(255,255,255,0.9)]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                    </svg>
+                    <svg
+                      className="animate-star-twinkle-3 absolute top-3 left-[46%] w-3.5 h-3.5 text-sky-100 drop-shadow-[0_0_6px_rgba(255,255,255,0.85)]"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                    </svg>
+                    <svg
+                      className="animate-star-twinkle-4 absolute bottom-2.5 left-[54%] w-2.5 h-2.5 text-white/85"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z" />
+                    </svg>
+                    <svg
+                      className="animate-star-twinkle-2 absolute top-2.5 right-[30%] w-3.5 h-3.5 text-white/90"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                    >
+                      <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
+                    </svg>
+                  </div>
+
+                  {/* Left Content: BUILD / TON Live Price, 24h Change & Portfolio Estimate */}
+                  <div className="relative z-10 flex flex-col items-start text-left min-w-0 flex-1 pr-28 sm:pr-32 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-display text-xs font-bold text-white tracking-tight drop-shadow-sm">
+                        BUILD / TON
+                      </span>
+                      <span className="text-[10px] font-semibold text-sky-100/95 bg-slate-950/25 border border-white/20 px-1.5 py-0.5 rounded-md">
+                        {buildMarketData?.dexName || 'TON Network'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          triggerHaptic('light');
+                          void refreshBuildTokenPrice();
+                        }}
+                        aria-label="Refresh BUILD live price"
+                        className="w-5 h-5 rounded-md bg-slate-950/25 hover:bg-slate-950/40 border border-white/20 flex items-center justify-center text-white/90 hover:text-white transition-all active:scale-95 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-2.5 h-2.5 ${loadingBuildPrice ? 'animate-spin' : ''}`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="flex items-baseline gap-2 flex-wrap">
+                      {buildMarketData ? (
+                        <span className="font-mono-tabular text-xl sm:text-[22px] font-extrabold text-white tracking-tight leading-none drop-shadow-sm">
+                          {formatTokenUsdPrice(buildMarketData.priceUsd)}
+                        </span>
+                      ) : (
+                        <span className="font-mono-tabular text-base font-bold text-white/80 leading-none">
+                          Loading price...
+                        </span>
+                      )}
+
+                      {buildMarketData && buildMarketData.priceChange24h !== null && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${
+                            buildMarketData.priceChange24h >= 0
+                              ? 'bg-emerald-500/25 text-emerald-100 border-emerald-300/35'
+                              : 'bg-rose-500/25 text-rose-100 border-rose-300/35'
+                          }`}
+                        >
+                          {buildMarketData.priceChange24h >= 0 ? (
+                            <TrendingUp className="w-2.5 h-2.5 shrink-0" />
+                          ) : (
+                            <TrendingDown className="w-2.5 h-2.5 shrink-0" />
+                          )}
+                          <span>
+                            {buildMarketData.priceChange24h >= 0 ? '+' : ''}
+                            {buildMarketData.priceChange24h.toFixed(2)}%
+                          </span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px] text-sky-50/90 font-medium">
+                      {buildMarketData ? (
+                        <span className="font-mono-tabular truncate">
+                          Balance ≈ $
+                          {(miningMetrics.displayBalance * buildMarketData.priceUsd).toLocaleString(
+                            'en-US',
+                            { minimumFractionDigits: 2, maximumFractionDigits: 4 }
+                          )}
+                        </span>
+                      ) : (
+                        <span>Real-time TON DEX price</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right Side: Oversized Unframed Transparent Image Breaking Out Above Top Edge */}
+                  <div className="absolute -top-7 right-1 w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center overflow-visible pointer-events-none z-20">
+                    {buildPriceCardStage < 3 ? (
+                      <img
+                        src={
+                          buildPriceCardStage === 0
+                            ? APP_IMAGES.buildPriceCard.primary
+                            : buildPriceCardStage === 1
+                              ? APP_IMAGES.buildPriceCard.fallback
+                              : APP_IMAGES.mainLogo.primary
+                        }
+                        alt="BUILD Token TON Price"
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          setBuildPriceCardStage((prev) =>
+                            prev < 3 ? ((prev + 1) as 0 | 1 | 2 | 3) : 3
+                          );
+                        }}
+                        className="w-full h-full object-contain drop-shadow-[0_14px_22px_rgba(0,0,0,0.45)] select-none transition-transform duration-300 group-hover:scale-[1.04]"
+                      />
+                    ) : (
+                      <TrendingUp className="w-14 h-14 text-white/90 drop-shadow-md" />
+                    )}
+                  </div>
+                </a>
               </div>
             </div>
           )}
