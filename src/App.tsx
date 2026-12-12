@@ -5367,7 +5367,7 @@ function BuildMiningApp() {
                             prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
                           );
                         }}
-                        className="w-12 h-12 object-contain drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] select-none animate-hourglass-flip"
+                        className="w-12 h-12 object-contain drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] select-none"
                       />
                     ) : (
                       <Hourglass className="w-9 h-9 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] animate-hourglass-flip" />

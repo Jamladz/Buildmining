@@ -114,11 +114,11 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/contest-logo.webp',
     fileName: 'contest-logo.webp',
   },
-  /** Referral Contest Page — Rotating Hourglass Image in Results Coming Soon Section */
+  /** Referral Contest Page — Animated Hourglass GIF in Results Coming Soon Section */
   contestHourglass: {
-    primary: '/images/contest-hourglass.webp',
-    fallback: '/src/assets/images/contest-hourglass.webp',
-    fileName: 'contest-hourglass.webp',
+    primary: '/images/contest-hourglass.gif',
+    fallback: '/src/assets/images/contest-hourglass.gif',
+    fileName: 'contest-hourglass.gif',
   },
   /** Top Sub-Header Action Icon 1 (frameless transparent image) */
   topIcon1: {
