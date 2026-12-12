@@ -20,6 +20,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -167,6 +168,11 @@ const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
   return cleaned.length > 0 && ID_PATTERN.test(cleaned) ? cleaned : 'item';
+}
+
+function sanitizeTgId(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw.replace(/[^0-9]/g, '').slice(0, 20);
 }
 
 function sanitizeString(value: string | null | undefined, maxLength: number): string {
@@ -450,85 +456,189 @@ export async function recordMinerActivity(
   }
 }
 
-export async function createReferralRecord(
-  inviteeUid: string,
-  payload: {
-    referrerTgId: string;
-    inviteeTgId: string;
-    inviteeName: string;
-    inviteeUsername: string;
-  }
-): Promise<void> {
-  if (quotaLimitReached) return;
-  const safeUid = sanitizeId(inviteeUid);
-  const cleanReferrerId = sanitizeString(payload.referrerTgId.replace(/[^0-9]/g, ''), 32);
-  const cleanInviteeTgId = sanitizeString(payload.inviteeTgId.replace(/[^0-9]/g, ''), 32);
-  if (!cleanReferrerId || cleanReferrerId === cleanInviteeTgId) return;
+export type RegisterReferralResult =
+  | { status: 'created'; referrerTgId: string }
+  | { status: 'already_exists'; referrerTgId: string }
+  | { status: 'invalid' }
+  | { status: 'failed' };
 
-  const path = `referrals/${safeUid}`;
-  const ref = doc(db, 'referrals', safeUid);
+function mapReferralDoc(
+  docId: string,
+  data: Record<string, unknown>,
+  fallbackReferrerTgId = ''
+): CloudReferralRecord {
+  const rawCreatedAt = data.createdAt as { toMillis?: () => number } | undefined;
+  const createdAtMs =
+    rawCreatedAt && typeof rawCreatedAt.toMillis === 'function'
+      ? rawCreatedAt.toMillis()
+      : Date.now();
+  return {
+    inviteeUid: typeof data.inviteeUid === 'string' ? data.inviteeUid : docId,
+    referrerTgId:
+      typeof data.referrerTgId === 'string' ? data.referrerTgId : fallbackReferrerTgId,
+    inviteeTgId: typeof data.inviteeTgId === 'string' ? data.inviteeTgId : '',
+    inviteeName: typeof data.inviteeName === 'string' ? data.inviteeName : 'Telegram User',
+    inviteeUsername: typeof data.inviteeUsername === 'string' ? data.inviteeUsername : '',
+    rewardAmount: typeof data.rewardAmount === 'number' ? data.rewardAmount : 10,
+    createdAtMs,
+  };
+}
 
+export async function getExistingReferralRecord(
+  inviteeTgId: string
+): Promise<CloudReferralRecord | null> {
+  if (quotaLimitReached) return null;
+  const cleanInviteeTgId = sanitizeTgId(inviteeTgId);
+  if (!cleanInviteeTgId) return null;
+
+  const docId = `tg_${cleanInviteeTgId}`;
+  const path = `referrals/${docId}`;
   try {
-    await setDoc(ref, {
-      inviteeUid: safeUid,
-      referrerTgId: cleanReferrerId,
-      inviteeTgId: cleanInviteeTgId,
-      inviteeName: sanitizeString(payload.inviteeName, 64) || 'Telegram Miner',
-      inviteeUsername: sanitizeString(payload.inviteeUsername, 64),
-      rewardAmount: 10,
-      createdAt: serverTimestamp(),
-    });
+    const snap = await getDoc(doc(db, 'referrals', docId));
+    if (!snap.exists()) return null;
+    return mapReferralDoc(snap.id, snap.data() as Record<string, unknown>);
   } catch (error) {
     if (isQuotaExceededError(error)) {
       quotaLimitReached = true;
-      return;
+      return null;
     }
-    // Ignore already-exists permission error if referral record was already created
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('Missing or insufficient permissions')) return;
-    handleFirestoreError(error, OperationType.CREATE, path);
+    try {
+      handleFirestoreError(error, OperationType.GET, path);
+    } catch {
+      return null;
+    }
+  }
+}
+
+export async function registerTelegramReferral(payload: {
+  referrerTgId: string;
+  inviteeTgId: string;
+  inviteeName: string;
+  inviteeUsername: string;
+}): Promise<RegisterReferralResult> {
+  if (quotaLimitReached) return { status: 'failed' };
+  const cleanReferrerId = sanitizeTgId(payload.referrerTgId);
+  const cleanInviteeTgId = sanitizeTgId(payload.inviteeTgId);
+  if (!cleanReferrerId || !cleanInviteeTgId || cleanReferrerId === cleanInviteeTgId) {
+    return { status: 'invalid' };
+  }
+
+  // Check global 1-per-user lock first to avoid duplicate writes
+  const existing = await getExistingReferralRecord(cleanInviteeTgId);
+  if (existing) {
+    return { status: 'already_exists', referrerTgId: existing.referrerTgId };
+  }
+
+  const docId = `tg_${cleanInviteeTgId}`;
+  const globalRef = doc(db, 'referrals', docId);
+  const referrerInvitedRef = doc(db, 'referrers', cleanReferrerId, 'invited', cleanInviteeTgId);
+  const path = `referrals/${docId}`;
+
+  const recordPayload = {
+    inviteeUid: docId,
+    referrerTgId: cleanReferrerId,
+    inviteeTgId: cleanInviteeTgId,
+    inviteeName: sanitizeString(payload.inviteeName, 64) || 'Telegram Miner',
+    inviteeUsername: sanitizeString(payload.inviteeUsername, 64),
+    rewardAmount: 10,
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(globalRef, recordPayload);
+    batch.set(referrerInvitedRef, recordPayload);
+    await batch.commit();
+    return { status: 'created', referrerTgId: cleanReferrerId };
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return { status: 'failed' };
+    }
+
+    // Handle concurrent creation race cleanly
+    const raceExisting = await getExistingReferralRecord(cleanInviteeTgId);
+    if (raceExisting) {
+      return { status: 'already_exists', referrerTgId: raceExisting.referrerTgId };
+    }
+
+    try {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    } catch {
+      return { status: 'failed' };
+    }
   }
 }
 
 export async function fetchInvitedFriends(referrerTgId: string): Promise<CloudReferralRecord[]> {
   if (quotaLimitReached) return [];
-  const cleanReferrerId = sanitizeString(referrerTgId.replace(/[^0-9]/g, ''), 32);
+  const cleanReferrerId = sanitizeTgId(referrerTgId);
   if (!cleanReferrerId) return [];
 
-  const path = 'referrals';
+  const path = `referrers/${cleanReferrerId}/invited`;
   try {
     const q = query(
-      collection(db, 'referrals'),
+      collection(db, 'referrers', cleanReferrerId, 'invited'),
       where('referrerTgId', '==', cleanReferrerId),
       limit(100)
     );
     const snap = await getDocs(q);
-    const records: CloudReferralRecord[] = snap.docs.map((d) => {
-      const data = d.data();
-      const createdAtMs =
-        data.createdAt && typeof data.createdAt.toMillis === 'function'
-          ? data.createdAt.toMillis()
-          : Date.now();
-      return {
-        inviteeUid: typeof data.inviteeUid === 'string' ? data.inviteeUid : d.id,
-        referrerTgId: typeof data.referrerTgId === 'string' ? data.referrerTgId : cleanReferrerId,
-        inviteeTgId: typeof data.inviteeTgId === 'string' ? data.inviteeTgId : '',
-        inviteeName: typeof data.inviteeName === 'string' ? data.inviteeName : 'Telegram User',
-        inviteeUsername: typeof data.inviteeUsername === 'string' ? data.inviteeUsername : '',
-        rewardAmount: typeof data.rewardAmount === 'number' ? data.rewardAmount : 10,
-        createdAtMs,
-      };
-    });
+    const records: CloudReferralRecord[] = snap.docs.map((d) =>
+      mapReferralDoc(d.id, d.data() as Record<string, unknown>, cleanReferrerId)
+    );
     return records.sort((a, b) => b.createdAtMs - a.createdAtMs);
   } catch (error) {
     if (isQuotaExceededError(error)) {
       quotaLimitReached = true;
       return [];
     }
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('Missing or insufficient permissions')) return [];
-    handleFirestoreError(error, OperationType.LIST, path);
+    try {
+      handleFirestoreError(error, OperationType.LIST, path);
+    } catch {
+      return [];
+    }
   }
+}
+
+export function subscribeToInvitedFriends(
+  referrerTgId: string,
+  onUpdate: (records: CloudReferralRecord[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  const cleanReferrerId = sanitizeTgId(referrerTgId);
+  if (!cleanReferrerId || quotaLimitReached) {
+    return () => {};
+  }
+
+  const path = `referrers/${cleanReferrerId}/invited`;
+  const q = query(
+    collection(db, 'referrers', cleanReferrerId, 'invited'),
+    where('referrerTgId', '==', cleanReferrerId),
+    limit(100)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const records: CloudReferralRecord[] = snap.docs
+        .map((d) => mapReferralDoc(d.id, d.data() as Record<string, unknown>, cleanReferrerId))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate(records);
+    },
+    (error) => {
+      if (isQuotaExceededError(error)) {
+        quotaLimitReached = true;
+        return;
+      }
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
 }
 
 export interface CloudWithdrawalRecord {

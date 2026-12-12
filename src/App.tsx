@@ -46,12 +46,14 @@ import type { TelegramWebAppUser } from './types/telegram';
 import { APP_IMAGES, LOGO_GIF_CANDIDATES } from './config/images';
 import {
   auth,
-  createReferralRecord,
   createWithdrawalRequest,
   ensureMinerProfile,
   fetchInvitedFriends,
   fetchUserWithdrawals,
+  getExistingReferralRecord,
   recordMinerActivity,
+  registerTelegramReferral,
+  subscribeToInvitedFriends,
   updateMinerFields,
   type CloudReferralRecord,
   type CloudWithdrawalRecord,
@@ -78,8 +80,11 @@ const STORAGE_KEY_WITHDRAWALS = 'build_mining_withdrawals_v1';
 const STORAGE_KEY_TELEGRAM_TASKS = 'build_mining_telegram_tasks_v1';
 const STORAGE_KEY_WEBSITE_TASKS = 'build_mining_website_tasks_v1';
 const REFERRAL_APP_URL = 'https://t.me/Buildmining_app';
-const REFERRAL_WELCOME_REWARD = 10; // +10 BUILD for users entering via a referral link
+const REFERRAL_WELCOME_REWARD = 10; // +10 BUILD for each successful referral (both referrer & invited friend)
 const STORAGE_KEY_REFERRAL_STATE = 'build_mining_referral_state_v1';
+const STORAGE_KEY_PENDING_REFERRER = 'build_mining_pending_referrer_v1';
+const STORAGE_KEY_CREDITED_REFERRALS_PREFIX = 'build_mining_credited_referrals_v1_';
+const STORAGE_KEY_INVITED_FRIENDS_CACHE_PREFIX = 'build_mining_invited_friends_v1_';
 const STORAGE_KEY_TG_FALLBACK_ID = 'build_mining_tg_fallback_id_v1';
 const SLIDER_CARD_COUNT = 4;
 const SLIDER_AUTOPLAY_MS = 4000;
@@ -379,31 +384,99 @@ function getOrCreateFallbackTelegramId(): string {
   }
 }
 
-function getIncomingReferrerTgId(): string | null {
+function parseReferrerIdFromRaw(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  try {
+    cleaned = decodeURIComponent(cleaned).trim();
+  } catch {
+    // keep raw string if malformed URI component
+  }
+  const match = cleaned.match(/^(?:ref_tg_|ref_?)?(\d{1,20})$/i);
+  return match?.[1] || null;
+}
+
+function extractIncomingReferrerTgIdFromEnvironment(): string | null {
   if (typeof window === 'undefined') return null;
   const webApp = window.Telegram?.WebApp;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashString = window.location.hash.replace(/^#/, '');
+  const hashParams = new URLSearchParams(hashString);
+
   const candidates: (string | null | undefined)[] = [
     webApp?.initDataUnsafe?.start_param,
-    new URLSearchParams(window.location.search).get('tgWebAppStartParam'),
-    new URLSearchParams(window.location.search).get('startapp'),
+    searchParams.get('tgWebAppStartParam'),
+    searchParams.get('startapp'),
+    searchParams.get('start_param'),
+    searchParams.get('start'),
+    searchParams.get('ref'),
+    hashParams.get('tgWebAppStartParam'),
+    hashParams.get('startapp'),
+    hashParams.get('start_param'),
+    hashParams.get('start'),
+    hashParams.get('ref'),
   ];
 
-  if (webApp?.initData) {
+  // Also extract start_param from signed Telegram initData (SDK, search, or hash)
+  const rawInitDataSources = [
+    webApp?.initData,
+    searchParams.get('tgWebAppData'),
+    hashParams.get('tgWebAppData'),
+  ];
+
+  for (const rawInitData of rawInitDataSources) {
+    if (!rawInitData) continue;
     try {
-      candidates.push(new URLSearchParams(webApp.initData).get('start_param'));
+      candidates.push(new URLSearchParams(rawInitData).get('start_param'));
     } catch {
       // ignore parse errors
     }
   }
 
   for (const raw of candidates) {
-    if (!raw) continue;
-    const match = raw.trim().match(/^ref_tg_(\d{1,20})$/);
-    if (match?.[1]) {
-      return match[1];
+    const parsed = parseReferrerIdFromRaw(raw);
+    if (parsed) {
+      return parsed;
     }
   }
   return null;
+}
+
+// Capture incoming Telegram referral parameter immediately on module load before any library mutates URL/hash
+const EARLY_CAPTURED_REFERRER_ID: string | null = (() => {
+  if (typeof window === 'undefined') return null;
+  const detected = extractIncomingReferrerTgIdFromEnvironment();
+  if (detected) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY_PENDING_REFERRER, detected);
+    } catch {
+      // ignore sessionStorage errors
+    }
+    return detected;
+  }
+  try {
+    return parseReferrerIdFromRaw(sessionStorage.getItem(STORAGE_KEY_PENDING_REFERRER));
+  } catch {
+    return null;
+  }
+})();
+
+function getIncomingReferrerTgId(): string | null {
+  const liveDetected = extractIncomingReferrerTgIdFromEnvironment();
+  if (liveDetected) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY_PENDING_REFERRER, liveDetected);
+    } catch {
+      // ignore sessionStorage errors
+    }
+    return liveDetected;
+  }
+  if (EARLY_CAPTURED_REFERRER_ID) return EARLY_CAPTURED_REFERRER_ID;
+  try {
+    return parseReferrerIdFromRaw(sessionStorage.getItem(STORAGE_KEY_PENDING_REFERRER));
+  } catch {
+    return null;
+  }
 }
 
 function getInitialsFromName(name: string): string {
@@ -418,11 +491,13 @@ function getInitialsFromName(name: string): string {
 interface ReferralPersistedState {
   referredBy: string | null;
   bonusClaimed: boolean;
+  syncedToCloud: boolean;
 }
 
 function BuildMiningApp() {
   const [activeTab, setActiveTab] = useState<MainTab>('mining');
   const [tgUser, setTgUser] = useState<TelegramWebAppUser | null>(() => getOfficialTelegramUser());
+  const [tgInitialized, setTgInitialized] = useState(false);
   const [referralLogoError, setReferralLogoError] = useState(false);
   const [referralLogoUseFallback, setReferralLogoUseFallback] = useState(false);
   const [referralBadgeError, setReferralBadgeError] = useState(false);
@@ -436,16 +511,17 @@ function BuildMiningApp() {
         return {
           referredBy: typeof parsed.referredBy === 'string' ? parsed.referredBy : null,
           bonusClaimed: Boolean(parsed.bonusClaimed),
+          syncedToCloud: Boolean(parsed.syncedToCloud),
         };
       }
     } catch {
       // ignore storage errors
     }
-    return { referredBy: null, bonusClaimed: false };
+    return { referredBy: null, bonusClaimed: false, syncedToCloud: false };
   });
   const [invitedFriends, setInvitedFriends] = useState<CloudReferralRecord[]>([]);
   const [loadingReferrals, setLoadingReferrals] = useState(false);
-  const referralProcessedRef = useRef(false);
+  const referralProcessingRef = useRef(false);
   const [profileWithdrawImgError, setProfileWithdrawImgError] = useState(false);
   const [profileWithdrawImgUseFallback, setProfileWithdrawImgUseFallback] = useState(false);
   const [withdrawSheetOpen, setWithdrawSheetOpen] = useState(false);
@@ -774,6 +850,7 @@ function BuildMiningApp() {
       setTgUser(officialUser);
       setAvatarError(false);
     }
+    setTgInitialized(true);
 
     return () => {
       if (webApp?.offEvent) {
@@ -890,10 +967,11 @@ function BuildMiningApp() {
           }
         }
         if (initialProfile.referralBonusClaimed) {
-          setReferralState({
-            referredBy: initialProfile.referredBy || null,
+          setReferralState((prev) => ({
+            referredBy: initialProfile.referredBy || prev.referredBy || null,
             bonusClaimed: true,
-          });
+            syncedToCloud: prev.syncedToCloud,
+          }));
         }
         setCloudProfileReady(true);
       } catch {
@@ -943,80 +1021,237 @@ function BuildMiningApp() {
     }
   }, [referralState]);
 
-  // Credit +10 BUILD automatically to users entering through a valid referral link (?startapp=ref_tg_<ID>)
+  // Register incoming Telegram referral atomically in Firestore (works natively for all Telegram users without Google sign-in)
   useEffect(() => {
-    if (!authReady) return;
-    if (firebaseUser && !cloudProfileReady) return;
-    if (referralProcessedRef.current || referralState.bonusClaimed) return;
+    if (!tgInitialized || !myTelegramId) return;
+    if (referralState.syncedToCloud && referralState.bonusClaimed) return;
+    if (referralProcessingRef.current) return;
 
     const incomingReferrerId = getIncomingReferrerTgId();
-    if (!incomingReferrerId || incomingReferrerId === myTelegramId) return;
+    const candidateReferrerId =
+      (!referralState.referredBy ? incomingReferrerId : referralState.referredBy) ||
+      incomingReferrerId;
 
-    referralProcessedRef.current = true;
-    const nextBalance = Number((miningState.baseBalance + REFERRAL_WELCOME_REWARD).toFixed(4));
-
-    setMiningState((prev) => ({
-      ...prev,
-      baseBalance: Number((prev.baseBalance + REFERRAL_WELCOME_REWARD).toFixed(4)),
-    }));
-    setReferralState({
-      referredBy: incomingReferrerId,
-      bonusClaimed: true,
-    });
-
-    const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
-    if (uid) {
-      void updateMinerFields(uid, {
-        baseBalance: nextBalance,
-        referredBy: incomingReferrerId,
-        referralBonusClaimed: true,
-      })
-        .then(() =>
-          Promise.all([
-            createReferralRecord(uid, {
-              referrerTgId: incomingReferrerId,
-              inviteeTgId: myTelegramId,
-              inviteeName: myDisplayName,
-              inviteeUsername: tgUser?.username ? `@${tgUser.username}` : '',
-            }),
-            recordMinerActivity(
-              uid,
-              'referral_bonus',
-              REFERRAL_WELCOME_REWARD,
-              'Referral Welcome Bonus'
-            ),
-          ])
-        )
-        .catch(() => {});
+    // If no referrer link detected, check once if this Telegram user already has a cloud referral lock
+    if (!candidateReferrerId || candidateReferrerId === myTelegramId) {
+      if (!referralState.bonusClaimed && !referralState.syncedToCloud) {
+        let cancelled = false;
+        void getExistingReferralRecord(myTelegramId).then((existing) => {
+          if (cancelled || !existing) return;
+          setReferralState({
+            referredBy: existing.referrerTgId,
+            bonusClaimed: true,
+            syncedToCloud: true,
+          });
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      return;
     }
+
+    referralProcessingRef.current = true;
+    let cancelled = false;
+
+    const processReferral = async () => {
+      try {
+        const result = await registerTelegramReferral({
+          referrerTgId: candidateReferrerId,
+          inviteeTgId: myTelegramId,
+          inviteeName: myDisplayName,
+          inviteeUsername: tgUser?.username ? `@${tgUser.username}` : '',
+        });
+
+        if (cancelled) {
+          referralProcessingRef.current = false;
+          return;
+        }
+
+        if (result.status === 'created' || result.status === 'already_exists') {
+          const confirmedReferrerId = result.referrerTgId;
+          const shouldAwardWelcomeBonus = !referralState.bonusClaimed;
+
+          if (shouldAwardWelcomeBonus) {
+            setMiningState((prev) => {
+              const nextBalance = Number((prev.baseBalance + REFERRAL_WELCOME_REWARD).toFixed(4));
+              const uid = auth.currentUser?.uid;
+              if (uid) {
+                void updateMinerFields(uid, {
+                  baseBalance: nextBalance,
+                  referredBy: confirmedReferrerId,
+                  referralBonusClaimed: true,
+                })
+                  .then(() =>
+                    recordMinerActivity(
+                      uid,
+                      'referral_bonus',
+                      REFERRAL_WELCOME_REWARD,
+                      'Referral Welcome Bonus'
+                    )
+                  )
+                  .catch(() => {});
+              }
+              return {
+                ...prev,
+                baseBalance: nextBalance,
+              };
+            });
+          }
+
+          setReferralState({
+            referredBy: confirmedReferrerId,
+            bonusClaimed: true,
+            syncedToCloud: true,
+          });
+
+          try {
+            sessionStorage.removeItem(STORAGE_KEY_PENDING_REFERRER);
+          } catch {
+            // ignore sessionStorage errors
+          }
+        } else {
+          // Allow clean retry on transient failure
+          referralProcessingRef.current = false;
+        }
+      } catch {
+        referralProcessingRef.current = false;
+      }
+    };
+
+    void processReferral();
+
+    return () => {
+      cancelled = true;
+    };
   }, [
-    authReady,
-    cloudProfileReady,
-    firebaseUser,
+    tgInitialized,
     myTelegramId,
     myDisplayName,
     tgUser?.username,
+    referralState.referredBy,
     referralState.bonusClaimed,
-    miningState.baseBalance,
+    referralState.syncedToCloud,
   ]);
 
+  // Helper to apply incoming invited friends list, cache locally, and credit +10 BUILD per newly invited friend idempotently
+  const applyInvitedFriendsSnapshot = useCallback(
+    (records: CloudReferralRecord[]) => {
+      setInvitedFriends(records);
+
+      if (!myTelegramId) return;
+
+      // Persist lightweight local cache for instant render on reopen
+      try {
+        localStorage.setItem(
+          `${STORAGE_KEY_INVITED_FRIENDS_CACHE_PREFIX}${myTelegramId}`,
+          JSON.stringify(records)
+        );
+      } catch {
+        // ignore storage errors
+      }
+
+      if (records.length === 0) return;
+
+      // Credit +10 BUILD to the referrer for any newly verified invited friend not yet credited
+      const creditedStorageKey = `${STORAGE_KEY_CREDITED_REFERRALS_PREFIX}${myTelegramId}`;
+      let creditedSet = new Set<string>();
+      try {
+        const rawCredited = localStorage.getItem(creditedStorageKey);
+        if (rawCredited) {
+          const parsed = JSON.parse(rawCredited);
+          if (Array.isArray(parsed)) {
+            creditedSet = new Set(parsed.filter((item): item is string => typeof item === 'string'));
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      let newlyEarnedBuild = 0;
+      const newlyCreditedIds: string[] = [];
+
+      for (const friend of records) {
+        const friendKey = friend.inviteeTgId || friend.inviteeUid;
+        if (!friendKey || friendKey === myTelegramId) continue;
+        if (!creditedSet.has(friendKey)) {
+          creditedSet.add(friendKey);
+          newlyCreditedIds.push(friendKey);
+          newlyEarnedBuild +=
+            typeof friend.rewardAmount === 'number' && friend.rewardAmount > 0
+              ? friend.rewardAmount
+              : REFERRAL_WELCOME_REWARD;
+        }
+      }
+
+      if (newlyCreditedIds.length > 0 && newlyEarnedBuild > 0) {
+        try {
+          localStorage.setItem(creditedStorageKey, JSON.stringify(Array.from(creditedSet)));
+        } catch {
+          // ignore storage errors
+        }
+
+        setMiningState((prev) => ({
+          ...prev,
+          baseBalance: Number((prev.baseBalance + newlyEarnedBuild).toFixed(4)),
+        }));
+      }
+    },
+    [myTelegramId]
+  );
+
+  // Hydrate cached invited friends immediately and subscribe to live Firestore updates for myTelegramId
+  useEffect(() => {
+    if (!tgInitialized || !myTelegramId) return;
+
+    try {
+      const cachedRaw = localStorage.getItem(
+        `${STORAGE_KEY_INVITED_FRIENDS_CACHE_PREFIX}${myTelegramId}`
+      );
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw);
+        if (Array.isArray(parsed)) {
+          setInvitedFriends(parsed);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    setLoadingReferrals(true);
+    const unsubscribe = subscribeToInvitedFriends(
+      myTelegramId,
+      (records) => {
+        applyInvitedFriendsSnapshot(records);
+        setLoadingReferrals(false);
+      },
+      () => {
+        setLoadingReferrals(false);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [tgInitialized, myTelegramId, applyInvitedFriendsSnapshot]);
+
   const refreshInvitedFriends = useCallback(async () => {
-    if (!cloudProfileReady || !firebaseUser?.uid || !myTelegramId) return;
+    if (!myTelegramId) return;
     setLoadingReferrals(true);
     try {
       const records = await fetchInvitedFriends(myTelegramId);
-      setInvitedFriends(records);
+      applyInvitedFriendsSnapshot(records);
     } catch {
       // ignore transient errors
     } finally {
       setLoadingReferrals(false);
     }
-  }, [cloudProfileReady, firebaseUser?.uid, myTelegramId]);
+  }, [myTelegramId, applyInvitedFriendsSnapshot]);
 
   useEffect(() => {
-    if ((activeTab !== 'referral' && activeTab !== 'nft') || !cloudProfileReady || !firebaseUser?.uid) return;
+    if ((activeTab !== 'referral' && activeTab !== 'nft') || !tgInitialized || !myTelegramId) return;
     void refreshInvitedFriends();
-  }, [activeTab, cloudProfileReady, firebaseUser?.uid, refreshInvitedFriends]);
+  }, [activeTab, tgInitialized, myTelegramId, refreshInvitedFriends]);
 
   const handleCopyReferralLink = async () => {
     triggerHaptic('medium');
@@ -3290,7 +3525,7 @@ function BuildMiningApp() {
                 </div>
 
                 {/* Centered Referral Hero Logo */}
-                <div className="relative z-10 w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center">
+                <div className="relative z-10 w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center">
                   {!referralLogoError ? (
                     <img
                       src={
@@ -3310,8 +3545,8 @@ function BuildMiningApp() {
                       className="w-full h-full object-contain drop-shadow-[0_16px_28px_rgba(0,0,0,0.4)] select-none"
                     />
                   ) : (
-                    <div className="relative w-24 h-24 rounded-[28px] bg-white/18 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[0_16px_36px_rgba(0,48,88,0.45),inset_0_1px_1px_rgba(255,255,255,0.5)]">
-                      <Users className="w-12 h-12 text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.3)]" />
+                    <div className="relative w-28 h-28 rounded-[30px] bg-white/18 backdrop-blur-md border border-white/35 flex items-center justify-center shadow-[0_16px_36px_rgba(0,48,88,0.45),inset_0_1px_1px_rgba(255,255,255,0.5)]">
+                      <Users className="w-14 h-14 text-white drop-shadow-[0_4px_12px_rgba(0,0,0,0.3)]" />
                     </div>
                   )}
                 </div>
@@ -3382,6 +3617,22 @@ function BuildMiningApp() {
                   </div>
                 )}
 
+                {/* Referral Summary Metrics */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                    <p className="text-[11px] font-medium text-slate-400">Friends Invited</p>
+                    <p className="font-mono-tabular text-lg font-extrabold text-white mt-0.5">
+                      {invitedFriends.length}
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+                    <p className="text-[11px] font-medium text-slate-400">Referral Rewards</p>
+                    <p className="font-mono-tabular text-lg font-extrabold text-amber-300 mt-0.5">
+                      +{invitedFriends.reduce((sum, f) => sum + (f.rewardAmount || REFERRAL_WELCOME_REWARD), 0)} BUILD
+                    </p>
+                  </div>
+                </div>
+
                 {/* Unique Referral Link Box & Actions */}
                 <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                   <div className="flex items-center justify-between gap-2">
@@ -3447,21 +3698,19 @@ function BuildMiningApp() {
                       </span>
                     </div>
 
-                    {cloudProfileReady && firebaseUser && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic('light');
-                          void refreshInvitedFriends();
-                        }}
-                        aria-label="Refresh invited friends"
-                        className="min-w-[34px] min-h-[34px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer"
-                      >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${loadingReferrals ? 'animate-spin' : ''}`}
-                        />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('light');
+                        void refreshInvitedFriends();
+                      }}
+                      aria-label="Refresh invited friends"
+                      className="min-w-[34px] min-h-[34px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${loadingReferrals ? 'animate-spin' : ''}`}
+                      />
+                    </button>
                   </div>
 
                   {loadingReferrals && invitedFriends.length === 0 ? (
@@ -3509,8 +3758,8 @@ function BuildMiningApp() {
                       <p className="font-display text-sm font-semibold text-slate-200">
                         No invited friends yet
                       </p>
-                      <p className="text-xs text-slate-400 max-w-[250px] leading-relaxed">
-                        Invite friends using your link above — each friend receives +{REFERRAL_WELCOME_REWARD} BUILD and appears right here.
+                      <p className="text-xs text-slate-400 max-w-[260px] leading-relaxed">
+                        Invite friends using your link above — you and each friend earn +{REFERRAL_WELCOME_REWARD} BUILD automatically.
                       </p>
                     </div>
                   )}

@@ -179,27 +179,29 @@
     },
     "ReferralRecord": {
       "title": "Referral Record",
-      "description": "Immutable record linking an invited user to their referrer's Telegram ID so referrers can view the names of friends they invited.",
+      "description": "Immutable record linking an invited Telegram user to their referrer's Telegram ID, atomically mirrored under /referrals/tg_{inviteeTgId} and /referrers/{referrerTgId}/invited/{inviteeTgId}.",
       "type": "object",
       "properties": {
         "inviteeUid": {
           "type": "string",
-          "description": "Authenticated Firebase UID of the invited user, matching the document ID.",
-          "minLength": 1,
+          "description": "Deterministic invitee document key (tg_<inviteeTgId>) enforcing one referral per Telegram user.",
+          "minLength": 4,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^tg_[0-9]{1,20}$"
         },
         "referrerTgId": {
           "type": "string",
           "description": "Numeric Telegram user ID of the referrer.",
           "minLength": 1,
-          "maxLength": 32,
+          "maxLength": 20,
           "pattern": "^[0-9]+$"
         },
         "inviteeTgId": {
           "type": "string",
-          "description": "Numeric Telegram user ID of the invited user.",
-          "maxLength": 32
+          "description": "Numeric Telegram user ID of the invited user (must differ from referrerTgId).",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
         },
         "inviteeName": {
           "type": "string",
@@ -214,7 +216,7 @@
         },
         "rewardAmount": {
           "type": "number",
-          "description": "BUILD welcome bonus awarded to the invitee (10 BUILD)."
+          "description": "BUILD reward amount awarded per referral (10 BUILD)."
         },
         "createdAt": {
           "type": "string",
@@ -288,11 +290,17 @@
       },
       "description": "Owner-scoped append-only ledger of BUILD withdrawal requests to TON wallets."
     },
-    "/referrals/{inviteeUid}": {
+    "/referrals/{referralId}": {
       "schema": {
         "$ref": "#/entities/ReferralRecord"
       },
-      "description": "Append-only referral ledger keyed by invitee UID, readable by the invitee and by the referrer matching telegramId."
+      "description": "Global append-only uniqueness lock keyed by tg_{inviteeTgId} preventing duplicate referrals or referrer switching; list is disabled."
+    },
+    "/referrers/{referrerTgId}/invited/{inviteeTgId}": {
+      "schema": {
+        "$ref": "#/entities/ReferralRecord"
+      },
+      "description": "Per-referrer append-only invited friends ledger atomically paired with /referrals/tg_{inviteeTgId} via existsAfter/getAfter."
     }
   }
 }

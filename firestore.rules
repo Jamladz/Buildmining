@@ -20,6 +20,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidTgId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 20 && id.matches('^[0-9]+$');
+    }
+
+    function isValidTelegramReferralDocId(id) {
+      return isValidId(id) && id.size() >= 4 && id.size() <= 23 && id.matches('^tg_[0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -309,10 +317,7 @@ service cloud.firestore {
       ]) &&
       (!('referralBonusClaimed' in existing()) || existing().referralBonusClaimed == false) &&
       incoming().referralBonusClaimed == true &&
-      incoming().referredBy is string &&
-      incoming().referredBy.size() >= 1 &&
-      incoming().referredBy.size() <= 32 &&
-      incoming().referredBy.matches('^[0-9]+$') &&
+      isValidTgId(incoming().referredBy) &&
       incoming().baseBalance == existing().baseBalance + 10;
     }
 
@@ -381,8 +386,8 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
-    // Validation Blueprint: ReferralRecord (append-only invitee record)
-    function isValidReferralRecord(data, inviteeUid) {
+    // Validation Blueprint: ReferralRecord (Telegram-native immutable atomic referral)
+    function isValidReferralRecord(data, expectedDocId, expectedReferrerTgId, expectedInviteeTgId) {
       return data.keys().hasAll([
           'inviteeUid',
           'referrerTgId',
@@ -401,32 +406,23 @@ service cloud.firestore {
           'rewardAmount',
           'createdAt'
         ]) &&
-        isValidId(data.inviteeUid) &&
-        data.inviteeUid == request.auth.uid &&
-        data.inviteeUid == inviteeUid &&
-        data.referrerTgId is string &&
-        data.referrerTgId.size() >= 1 &&
-        data.referrerTgId.size() <= 32 &&
-        data.referrerTgId.matches('^[0-9]+$') &&
-        data.inviteeTgId is string &&
-        data.inviteeTgId.size() <= 32 &&
+        isValidTelegramReferralDocId(data.inviteeUid) &&
+        data.inviteeUid == expectedDocId &&
+        isValidTgId(data.referrerTgId) &&
+        data.referrerTgId == expectedReferrerTgId &&
+        isValidTgId(data.inviteeTgId) &&
+        data.inviteeTgId == expectedInviteeTgId &&
         data.inviteeTgId != data.referrerTgId &&
+        data.inviteeUid == ('tg_' + data.inviteeTgId) &&
         data.inviteeName is string &&
         data.inviteeName.size() >= 1 &&
         data.inviteeName.size() <= 64 &&
         data.inviteeUsername is string &&
         data.inviteeUsername.size() <= 64 &&
+        data.rewardAmount is number &&
         data.rewardAmount == 10 &&
         data.createdAt is timestamp &&
         data.createdAt == request.time;
-    }
-
-    function callerMatchesReferrer(referrerTgId) {
-      return exists(/databases/$(database)/documents/miners/$(request.auth.uid)) &&
-        'telegramId' in get(/databases/$(database)/documents/miners/$(request.auth.uid)).data &&
-        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId is string &&
-        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId.size() >= 1 &&
-        get(/databases/$(database)/documents/miners/$(request.auth.uid)).data.telegramId == referrerTgId;
     }
 
     // 5. Collection Rules: /miners/{userId}
@@ -513,20 +509,55 @@ service cloud.firestore {
       }
     }
 
-    // 7. Collection Rules: /referrals/{inviteeUid}
-    match /referrals/{inviteeUid} {
-      allow get: if isValidId(inviteeUid) &&
-        isVerifiedUser() &&
-        (request.auth.uid == inviteeUid || callerMatchesReferrer(existing().referrerTgId));
+    // 7. Collection Rules: /referrals/{referralId} (Global 1-per-Telegram-user immutable lock)
+    match /referrals/{referralId} {
+      allow get: if isValidTelegramReferralDocId(referralId);
+      allow list: if false;
 
-      allow list: if isVerifiedUser() &&
-        callerMatchesReferrer(existing().referrerTgId);
-
-      allow create: if isValidId(inviteeUid) &&
-        isVerifiedOwner(inviteeUid) &&
-        isValidReferralRecord(incoming(), inviteeUid);
+      allow create: if isValidTelegramReferralDocId(referralId) &&
+        isValidReferralRecord(
+          incoming(),
+          referralId,
+          incoming().referrerTgId,
+          incoming().inviteeTgId
+        ) &&
+        existsAfter(/databases/$(database)/documents/referrers/$(incoming().referrerTgId)/invited/$(incoming().inviteeTgId)) &&
+        getAfter(/databases/$(database)/documents/referrers/$(incoming().referrerTgId)/invited/$(incoming().inviteeTgId)).data.referrerTgId == incoming().referrerTgId &&
+        getAfter(/databases/$(database)/documents/referrers/$(incoming().referrerTgId)/invited/$(incoming().inviteeTgId)).data.inviteeTgId == incoming().inviteeTgId;
 
       allow update, delete: if false;
+    }
+
+    // 8. Collection Rules: /referrers/{referrerTgId}/invited/{inviteeTgId} (Per-referrer invited ledger)
+    match /referrers/{referrerTgId} {
+      allow read, write: if false;
+
+      match /invited/{inviteeTgId} {
+        allow get: if isValidTgId(referrerTgId) &&
+          isValidTgId(inviteeTgId) &&
+          (resource == null || existing().referrerTgId == referrerTgId);
+
+        allow list: if isValidTgId(referrerTgId) &&
+          request.query.limit != null &&
+          request.query.limit <= 100 &&
+          existing().referrerTgId == referrerTgId;
+
+        allow create: if isValidTgId(referrerTgId) &&
+          isValidTgId(inviteeTgId) &&
+          referrerTgId != inviteeTgId &&
+          isValidReferralRecord(
+            incoming(),
+            'tg_' + inviteeTgId,
+            referrerTgId,
+            inviteeTgId
+          ) &&
+          !exists(/databases/$(database)/documents/referrals/$(incoming().inviteeUid)) &&
+          existsAfter(/databases/$(database)/documents/referrals/$(incoming().inviteeUid)) &&
+          getAfter(/databases/$(database)/documents/referrals/$(incoming().inviteeUid)).data.referrerTgId == referrerTgId &&
+          getAfter(/databases/$(database)/documents/referrals/$(incoming().inviteeUid)).data.inviteeTgId == inviteeTgId;
+
+        allow update, delete: if false;
+      }
     }
   }
 }
