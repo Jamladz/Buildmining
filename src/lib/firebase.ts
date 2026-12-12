@@ -654,12 +654,13 @@ export async function createWithdrawalRequest(
   payload: { tonAddress: string; amount: number }
 ): Promise<CloudWithdrawalRecord | null> {
   if (quotaLimitReached) return null;
+  if (!Number.isFinite(payload.amount) || payload.amount < 10000) return null;
   const safeUid = sanitizeId(uid);
   const withdrawalId = sanitizeId(`wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   const path = `miners/${safeUid}/withdrawals/${withdrawalId}`;
   const ref = doc(db, 'miners', safeUid, 'withdrawals', withdrawalId);
   const cleanAddress = sanitizeString(payload.tonAddress, 128);
-  const cleanAmount = clampNumber(payload.amount, 0.0001, 1000000000);
+  const cleanAmount = clampNumber(payload.amount, 10000, 1000000000);
 
   try {
     await setDoc(ref, {

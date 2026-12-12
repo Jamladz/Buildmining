@@ -94,6 +94,7 @@ const STORAGE_KEY_PENDING_REFERRER = 'build_mining_pending_referrer_v1';
 const STORAGE_KEY_CREDITED_REFERRALS_PREFIX = 'build_mining_credited_referrals_v1_';
 const STORAGE_KEY_INVITED_FRIENDS_CACHE_PREFIX = 'build_mining_invited_friends_v1_';
 const STORAGE_KEY_TG_FALLBACK_ID = 'build_mining_tg_fallback_id_v1';
+const MIN_WITHDRAWAL_BUILD = 10000; // Minimum withdrawal amount: 10,000 BUILD
 const SLIDER_CARD_COUNT = 4;
 const SLIDER_AUTOPLAY_MS = 4000;
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
@@ -2037,7 +2038,15 @@ function BuildMiningApp() {
 
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       triggerHaptic('light');
-      setWithdrawError('Please enter a valid BUILD amount greater than 0');
+      setWithdrawError('Please enter a valid BUILD amount');
+      return;
+    }
+
+    if (parsedAmount < MIN_WITHDRAWAL_BUILD) {
+      triggerHaptic('light');
+      setWithdrawError(
+        `Minimum withdrawal is ${MIN_WITHDRAWAL_BUILD.toLocaleString('en-US')} BUILD`
+      );
       return;
     }
 
@@ -3915,6 +3924,27 @@ function BuildMiningApp() {
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
+                      {referralEmptyIconStage < 2 ? (
+                        <img
+                          src={
+                            referralEmptyIconStage === 0
+                              ? APP_IMAGES.referralEmptyIcon.primary
+                              : APP_IMAGES.referralEmptyIcon.fallback
+                          }
+                          alt="Invited Friends"
+                          referrerPolicy="no-referrer"
+                          onError={() => {
+                            setReferralEmptyIconStage((prev) =>
+                              prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                            );
+                          }}
+                          className="w-6 h-6 object-contain shrink-0 select-none"
+                        />
+                      ) : (
+                        <div className="w-6 h-6 rounded-lg bg-sky-500/10 border border-sky-400/20 flex items-center justify-center text-sky-400 shrink-0">
+                          <UserPlus className="w-3.5 h-3.5" />
+                        </div>
+                      )}
                       <h2 className="font-display text-sm font-bold text-white tracking-tight">
                         Invited Friends
                       </h2>
@@ -6462,7 +6492,10 @@ function BuildMiningApp() {
                           htmlFor="withdraw-amount"
                           className="text-xs font-semibold text-slate-300"
                         >
-                          Amount
+                          Amount{' '}
+                          <span className="text-[11px] font-normal text-slate-400">
+                            (Min {MIN_WITHDRAWAL_BUILD.toLocaleString('en-US')} BUILD)
+                          </span>
                         </label>
                         <button
                           type="button"
@@ -6490,7 +6523,7 @@ function BuildMiningApp() {
                             setWithdrawAmountInput(e.target.value);
                             setWithdrawError(null);
                           }}
-                          placeholder="0.0000"
+                          placeholder={`Min ${MIN_WITHDRAWAL_BUILD.toLocaleString('en-US')}`}
                           className="w-full min-h-[48px] rounded-xl bg-[#0b1220] border border-white/[0.1] focus:border-sky-400/70 focus:outline-none pl-3.5 pr-16 py-2.5 text-sm font-mono-tabular text-white placeholder:text-slate-500 transition-colors"
                         />
                         <span className="absolute right-3.5 text-xs font-bold text-amber-400 pointer-events-none">

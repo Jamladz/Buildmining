@@ -327,7 +327,7 @@ service cloud.firestore {
         'updatedAt'
       ]) &&
       incoming().baseBalance >= 0 &&
-      incoming().baseBalance < existing().baseBalance;
+      existing().baseBalance - incoming().baseBalance >= 10000;
     }
 
     function isProfileMetaAction() {
@@ -378,7 +378,7 @@ service cloud.firestore {
         data.tonAddress.size() >= 20 &&
         data.tonAddress.size() <= 128 &&
         data.amount is number &&
-        data.amount > 0 &&
+        data.amount >= 10000 &&
         data.amount <= 1000000000 &&
         data.status is string &&
         data.status == 'pending' &&
