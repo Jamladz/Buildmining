@@ -5346,33 +5346,31 @@ function BuildMiningApp() {
 
               {/* LOWER SECTION: App Dark Background with Rounded Top Corners + Centered Rotating Hourglass + Results Coming Soon */}
               <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-5 pt-12 pb-10 flex flex-col items-center justify-center text-center shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
-                {/* Ambient Golden Radial Glow behind Hourglass */}
+                {/* Frameless Larger Animated Hourglass over Subtle Ambient Golden Glow */}
                 <div className="relative flex items-center justify-center">
                   <div
                     aria-hidden="true"
-                    className="absolute w-32 h-32 rounded-full bg-amber-400/18 blur-2xl animate-pulse pointer-events-none"
+                    className="absolute w-36 h-36 rounded-full bg-amber-400/18 blur-2xl animate-pulse pointer-events-none"
                   />
-                  <div className="relative w-20 h-20 rounded-3xl bg-gradient-to-b from-amber-400/18 via-amber-500/10 to-amber-600/[0.04] border border-amber-400/35 flex items-center justify-center shadow-[0_12px_34px_-6px_rgba(245,158,11,0.35),inset_0_1px_1px_rgba(255,255,255,0.22)]">
-                    {contestHourglassStage < 2 ? (
-                      <img
-                        src={
-                          contestHourglassStage === 0
-                            ? APP_IMAGES.contestHourglass.primary
-                            : APP_IMAGES.contestHourglass.fallback
-                        }
-                        alt="Contest Results Hourglass"
-                        referrerPolicy="no-referrer"
-                        onError={() => {
-                          setContestHourglassStage((prev) =>
-                            prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
-                          );
-                        }}
-                        className="w-12 h-12 object-contain drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] select-none"
-                      />
-                    ) : (
-                      <Hourglass className="w-9 h-9 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] animate-hourglass-flip" />
-                    )}
-                  </div>
+                  {contestHourglassStage < 2 ? (
+                    <img
+                      src={
+                        contestHourglassStage === 0
+                          ? APP_IMAGES.contestHourglass.primary
+                          : APP_IMAGES.contestHourglass.fallback
+                      }
+                      alt="Contest Results Hourglass"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        setContestHourglassStage((prev) =>
+                          prev < 2 ? ((prev + 1) as 0 | 1 | 2) : 2
+                        );
+                      }}
+                      className="relative w-28 h-28 sm:w-32 sm:h-32 object-contain drop-shadow-[0_0_18px_rgba(251,191,36,0.55)] select-none"
+                    />
+                  ) : (
+                    <Hourglass className="relative w-20 h-20 text-amber-300 drop-shadow-[0_0_18px_rgba(251,191,36,0.65)] animate-hourglass-flip" />
+                  )}
                 </div>
 
                 {/* Professional Results Coming Soon Copy */}

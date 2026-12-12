@@ -23,7 +23,7 @@
  * 16. Task Visit DeDust Icon:       /public/images/task-dedust.webp
  * 17. Task Visit STON.fi Icon:      /public/images/task-stonfi.webp
  * 18. App TON Connect Icon:         /public/images/ton-icon.webp
- * 19. Referral Hero Logo:           /public/images/referral-logo.webp
+ * 19. Referral Hero Logo:           /public/images/referral-logo.gif
  * 20. Referral +10 BUILD Emblem:    /public/images/referral-reward-badge.webp
  * 21. Profile Withdraw Card Image:  /public/images/profile-withdraw-card.webp
  * 22. Profile Withdraw History Art: /public/images/profile-withdraw-history.webp
@@ -156,11 +156,11 @@ export const APP_IMAGES = {
     fallback: '/src/assets/images/task-stonfi.webp',
     fileName: 'task-stonfi.webp',
   },
-  /** Referral Page — Centered Hero Logo in Blue Starfield Header */
+  /** Referral Page — Centered Hero Animated GIF Logo in Blue Starfield Header */
   referralLogo: {
-    primary: '/images/referral-logo.webp',
-    fallback: '/src/assets/images/referral-logo.webp',
-    fileName: 'referral-logo.webp',
+    primary: '/images/referral-logo.gif',
+    fallback: '/src/assets/images/referral-logo.gif',
+    fileName: 'referral-logo.gif',
   },
   /** Referral Page — +10 BUILD Reward Emblem Icon */
   referralRewardBadge: {
