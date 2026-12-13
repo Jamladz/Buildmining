@@ -96,6 +96,9 @@ const STORAGE_KEY_CREDITED_REFERRALS_PREFIX = 'build_mining_credited_referrals_v
 const STORAGE_KEY_INVITED_FRIENDS_CACHE_PREFIX = 'build_mining_invited_friends_v1_';
 const STORAGE_KEY_TG_FALLBACK_ID = 'build_mining_tg_fallback_id_v1';
 const MIN_WITHDRAWAL_BUILD = 10000; // Minimum withdrawal amount: 10,000 BUILD
+const STORAGE_KEY_BOT_NOTIF_GRANTED = 'build_mining_bot_notif_granted_v1';
+const STORAGE_KEY_BOT_NOTIF_DISMISSED_AT = 'build_mining_bot_notif_dismissed_at_v1';
+const BOT_NOTIF_REPROMPT_COOLDOWN_MS = 3 * 24 * 60 * 60 * 1000; // 3 days cooldown if declined
 const SLIDER_CARD_COUNT = 4;
 const SLIDER_AUTOPLAY_MS = 4000;
 const TON_PAYMENT_RECEIVER = 'UQCTZAMbXoN5T43K9gJXH8GYWBmIstXrUrdoV9kv3btN1Ad3';
@@ -570,6 +573,20 @@ function BuildMiningApp() {
     return [];
   });
   const [loadingWithdrawals, setLoadingWithdrawals] = useState(false);
+  const [botNotifGranted, setBotNotifGranted] = useState<boolean>(() => {
+    try {
+      const tgAllowed = Boolean(window.Telegram?.WebApp?.initDataUnsafe?.user?.allows_write_to_pm);
+      return tgAllowed || localStorage.getItem(STORAGE_KEY_BOT_NOTIF_GRANTED) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [botNotifSheetOpen, setBotNotifSheetOpen] = useState(false);
+  const [botNotifRequesting, setBotNotifRequesting] = useState(false);
+  const [botNotifFeedback, setBotNotifFeedback] = useState<
+    'granted' | 'declined' | 'outside_tg' | null
+  >(null);
+  const botNotifAutoPromptedRef = useRef(false);
   const [avatarError, setAvatarError] = useState(false);
   const [topIcon1Error, setTopIcon1Error] = useState(false);
   const [topIcon1UseFallback, setTopIcon1UseFallback] = useState(false);
@@ -883,6 +900,141 @@ function BuildMiningApp() {
         }
       }
     };
+  }, []);
+
+  // Automatically prompt Telegram users to enable official Bot Notifications on entry when not yet granted
+  useEffect(() => {
+    if (!tgInitialized || botNotifAutoPromptedRef.current) return;
+
+    const webApp = window.Telegram?.WebApp;
+    const tgUserData = webApp?.initDataUnsafe?.user ?? tgUser;
+
+    // Sync immediately if Telegram already reports write access is granted
+    if (tgUserData?.allows_write_to_pm === true) {
+      botNotifAutoPromptedRef.current = true;
+      setBotNotifGranted(true);
+      try {
+        localStorage.setItem(STORAGE_KEY_BOT_NOTIF_GRANTED, 'true');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+
+    if (botNotifGranted) {
+      botNotifAutoPromptedRef.current = true;
+      return;
+    }
+
+    // Only auto-prompt on entry inside an actual Telegram Mini App session
+    const isInsideTelegram = Boolean(
+      webApp && (webApp.initData || webApp.initDataUnsafe?.user || tgUser)
+    );
+    if (!isInsideTelegram) return;
+
+    // Respect cooldown if the user previously dismissed or declined
+    try {
+      const dismissedRaw = localStorage.getItem(STORAGE_KEY_BOT_NOTIF_DISMISSED_AT);
+      if (dismissedRaw) {
+        const dismissedAt = Number(dismissedRaw);
+        if (
+          Number.isFinite(dismissedAt) &&
+          Date.now() - dismissedAt < BOT_NOTIF_REPROMPT_COOLDOWN_MS
+        ) {
+          botNotifAutoPromptedRef.current = true;
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    botNotifAutoPromptedRef.current = true;
+    const timer = window.setTimeout(() => {
+      setBotNotifFeedback(null);
+      setBotNotifSheetOpen(true);
+    }, 900);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [tgInitialized, tgUser, botNotifGranted]);
+
+  const handleDismissBotNotifSheet = useCallback(() => {
+    triggerHaptic('light');
+    setBotNotifSheetOpen(false);
+    setBotNotifRequesting(false);
+    if (!botNotifGranted) {
+      try {
+        localStorage.setItem(STORAGE_KEY_BOT_NOTIF_DISMISSED_AT, String(Date.now()));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [botNotifGranted]);
+
+  const handleRequestBotNotifications = useCallback(() => {
+    triggerHaptic('medium');
+    const webApp = window.Telegram?.WebApp;
+    const supportsWriteAccess =
+      Boolean(webApp) &&
+      typeof webApp?.requestWriteAccess === 'function' &&
+      (!webApp.isVersionAtLeast || webApp.isVersionAtLeast('6.9'));
+
+    if (!supportsWriteAccess || !webApp?.requestWriteAccess) {
+      setBotNotifFeedback('outside_tg');
+      return;
+    }
+
+    setBotNotifRequesting(true);
+    setBotNotifFeedback(null);
+
+    let settled = false;
+    const safetyTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setBotNotifRequesting(false);
+      }
+    }, 15000);
+
+    try {
+      webApp.requestWriteAccess((granted) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(safetyTimer);
+        setBotNotifRequesting(false);
+
+        if (granted) {
+          try {
+            webApp.HapticFeedback?.notificationOccurred('success');
+            localStorage.setItem(STORAGE_KEY_BOT_NOTIF_GRANTED, 'true');
+            localStorage.removeItem(STORAGE_KEY_BOT_NOTIF_DISMISSED_AT);
+          } catch {
+            // ignore storage errors
+          }
+          setBotNotifGranted(true);
+          setBotNotifFeedback('granted');
+          window.setTimeout(() => {
+            setBotNotifSheetOpen(false);
+          }, 1100);
+        } else {
+          try {
+            webApp.HapticFeedback?.notificationOccurred('warning');
+            localStorage.setItem(STORAGE_KEY_BOT_NOTIF_DISMISSED_AT, String(Date.now()));
+          } catch {
+            // ignore storage errors
+          }
+          setBotNotifFeedback('declined');
+        }
+      });
+    } catch {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(safetyTimer);
+        setBotNotifRequesting(false);
+        setBotNotifFeedback('outside_tg');
+      }
+    }
   }, []);
 
   // Subscribe to Firebase Auth readiness gate
@@ -2469,9 +2621,13 @@ function BuildMiningApp() {
 
               <button
                 type="button"
-                onClick={() => triggerHaptic('light')}
-                aria-label="Top Action 2"
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-300 hover:text-amber-400 transition-all duration-150 active:scale-90 cursor-pointer"
+                onClick={() => {
+                  triggerHaptic('light');
+                  setBotNotifFeedback(null);
+                  setBotNotifSheetOpen(true);
+                }}
+                aria-label="Bot Notifications"
+                className="relative min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-300 hover:text-amber-400 transition-all duration-150 active:scale-90 cursor-pointer"
               >
                 {!topIcon2Error ? (
                   <img
@@ -2480,7 +2636,7 @@ function BuildMiningApp() {
                         ? APP_IMAGES.topIcon2.fallback
                         : APP_IMAGES.topIcon2.primary
                     }
-                    alt="Top Action Icon 2"
+                    alt="Bot Notifications"
                     referrerPolicy="no-referrer"
                     onError={() => {
                       if (!topIcon2UseFallback) {
@@ -2493,6 +2649,12 @@ function BuildMiningApp() {
                   />
                 ) : (
                   <Bell className="w-5 h-5" />
+                )}
+                {!botNotifGranted && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-sky-400 ring-2 ring-[#070b14] shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+                  />
                 )}
               </button>
             </div>
@@ -6800,6 +6962,172 @@ function BuildMiningApp() {
                     </button>
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TELEGRAM BOT NOTIFICATIONS PERMISSION BOTTOM SHEET (Official Bot API 6.9+ requestWriteAccess) */}
+        {botNotifSheetOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bot-notif-sheet-title"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end justify-center"
+            onClick={handleDismissBotNotifSheet}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md rounded-t-[28px] bg-[#0b1120] border-t border-white/[0.12] px-5 pt-3 pb-[calc(1.5rem+var(--app-safe-bottom,env(safe-area-inset-bottom,0px)))] shadow-[0_-24px_64px_rgba(0,0,0,0.78)]"
+            >
+              {/* Drag Handle */}
+              <div className="w-10 h-1 rounded-full bg-white/15 mx-auto mb-4" />
+
+              {/* Close Button */}
+              <button
+                type="button"
+                onClick={handleDismissBotNotifSheet}
+                aria-label="Close notifications prompt"
+                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-90 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="flex flex-col items-center text-center space-y-4">
+                {/* Telegram Blue Bell Emblem */}
+                <div className="relative flex items-center justify-center">
+                  <div
+                    aria-hidden="true"
+                    className={`absolute inset-0 rounded-full blur-2xl opacity-55 ${
+                      botNotifGranted ? 'bg-emerald-500/50' : 'bg-sky-500/50'
+                    }`}
+                  />
+                  <div
+                    className={`relative w-16 h-16 rounded-2xl flex items-center justify-center text-white border border-white/25 ${
+                      botNotifGranted
+                        ? 'bg-gradient-to-br from-emerald-500 to-teal-400 shadow-[0_12px_30px_rgba(16,185,129,0.45),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                        : 'bg-gradient-to-br from-[#0077B5] via-[#0088CC] to-[#22B3F4] shadow-[0_12px_30px_rgba(0,136,204,0.45),inset_0_1px_1px_rgba(255,255,255,0.45)]'
+                    }`}
+                  >
+                    {botNotifGranted ? (
+                      <CheckCircle2 className="w-8 h-8" />
+                    ) : (
+                      <Bell className="w-8 h-8" />
+                    )}
+                  </div>
+                </div>
+
+                {/* Title & Subtitle */}
+                <div className="space-y-1.5 px-2">
+                  <h2
+                    id="bot-notif-sheet-title"
+                    className="font-display text-lg font-bold text-white tracking-tight"
+                  >
+                    {botNotifGranted ? 'Bot Notifications Active' : 'Allow Bot Notifications'}
+                  </h2>
+                  <p className="text-xs text-slate-300/90 leading-relaxed max-w-[300px] mx-auto">
+                    {botNotifGranted
+                      ? 'Build Mining Bot can send you direct Telegram alerts for mining claims, referrals, and reward drops.'
+                      : 'Allow Build Mining Bot to send you direct Telegram messages so you never miss a reward.'}
+                  </p>
+                </div>
+
+                {/* Compact Value Highlights */}
+                {!botNotifGranted && (
+                  <div className="w-full rounded-2xl bg-white/[0.03] border border-white/[0.07] divide-y divide-white/[0.06] text-left">
+                    <div className="px-3.5 py-2.5 flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-400/25 flex items-center justify-center text-amber-300 shrink-0">
+                        <Clock className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white">Mining Ready Alerts</p>
+                        <p className="text-[11px] text-slate-400">
+                          Instant ping when your 24h BUILD claim is ready
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="px-3.5 py-2.5 flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-300 shrink-0">
+                        <Gift className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white">Referral Bonuses</p>
+                        <p className="text-[11px] text-slate-400">
+                          Know immediately when friends join &amp; earn +10 BUILD
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="px-3.5 py-2.5 flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center text-emerald-300 shrink-0">
+                        <Trophy className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white">Contests &amp; Drops</p>
+                        <p className="text-[11px] text-slate-400">
+                          Early alerts for referral contests and bonus tasks
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Status Feedback Notice */}
+                {botNotifFeedback === 'declined' && (
+                  <p className="text-[11px] text-amber-300/95 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3 py-2 w-full">
+                    Permission was not granted. You can tap Allow again anytime via the bell icon.
+                  </p>
+                )}
+                {botNotifFeedback === 'outside_tg' && (
+                  <p className="text-[11px] text-sky-300/95 bg-sky-500/10 border border-sky-400/25 rounded-xl px-3 py-2 w-full">
+                    Open Build Mining inside Telegram to confirm bot notifications via Telegram&apos;s
+                    native dialog.
+                  </p>
+                )}
+
+                {/* Action Buttons */}
+                <div className="w-full space-y-2 pt-1">
+                  {botNotifGranted ? (
+                    <button
+                      type="button"
+                      onClick={() => setBotNotifSheetOpen(false)}
+                      className="w-full min-h-[50px] px-5 py-3 rounded-2xl font-display font-bold text-sm flex items-center justify-center gap-2 bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 hover:bg-emerald-500/20 active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Done</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRequestBotNotifications}
+                        disabled={botNotifRequesting}
+                        className="w-full min-h-[52px] px-5 py-3.5 rounded-2xl font-display font-bold text-[15px] flex items-center justify-center gap-2 bg-gradient-to-r from-[#0077B5] via-[#0088CC] to-[#0098EA] hover:from-[#006da6] hover:to-[#0089d4] text-white shadow-[0_10px_28px_-4px_rgba(0,136,204,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.98] transition-all disabled:opacity-65 cursor-pointer"
+                      >
+                        {botNotifRequesting ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                            <span>Waiting for Telegram...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Bell className="w-4 h-4 shrink-0" />
+                            <span>Allow Notifications</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDismissBotNotifSheet}
+                        className="w-full min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] transition-all cursor-pointer"
+                      >
+                        Not Now
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </div>

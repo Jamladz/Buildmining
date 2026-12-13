@@ -6,6 +6,7 @@ export interface TelegramWebAppUser {
   language_code?: string;
   photo_url?: string;
   is_premium?: boolean;
+  allows_write_to_pm?: boolean;
 }
 
 export interface TelegramSafeAreaInset {
@@ -41,6 +42,7 @@ export interface TelegramWebApp {
   close: () => void;
   requestFullscreen?: () => void;
   exitFullscreen?: () => void;
+  requestWriteAccess?: (callback?: (granted: boolean) => void) => void;
   disableVerticalSwipes?: () => void;
   enableVerticalSwipes?: () => void;
   lockOrientation?: () => void;
