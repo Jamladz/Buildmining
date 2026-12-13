@@ -12,7 +12,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   query,
@@ -23,10 +23,24 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyCJnNC6xAuSyWraTIPfsGo6siR3A0R4tG0',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'buildmining.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'buildmining',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'buildmining.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '199970152973',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:199970152973:web:7f022f93eb0d27d0522b44',
+};
+
+const firestoreDatabaseId =
+  import.meta.env.VITE_FIREBASE_DATABASE_ID ||
+  'ai-studio-buildmining-f441e023-3613-4cb6-aa25-2fb8020dd874';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db =
+  firestoreDatabaseId === '(default)'
+    ? initializeFirestore(app, { experimentalForceLongPolling: true })
+    : initializeFirestore(app, { experimentalForceLongPolling: true }, firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -65,6 +79,16 @@ export function isQuotaExceededError(error: unknown): boolean {
     msg.includes('Quota limit exceeded') ||
     msg.includes('Quota exceeded') ||
     msg.includes('resource-exhausted')
+  );
+}
+
+export function isClientOfflineError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    msg.includes('the client is offline') ||
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('NOT_FOUND')
   );
 }
 
@@ -109,8 +133,11 @@ async function testConnection() {
       quotaLimitReached = true;
       return;
     }
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (isClientOfflineError(error)) {
+      console.warn(
+        'Firestore database is currently offline or not yet created for project:',
+        firebaseConfig.projectId
+      );
     }
   }
 }
@@ -502,6 +529,9 @@ export async function getExistingReferralRecord(
       quotaLimitReached = true;
       return null;
     }
+    if (isClientOfflineError(error)) {
+      return null;
+    }
     try {
       handleFirestoreError(error, OperationType.GET, path);
     } catch {
@@ -555,6 +585,9 @@ export async function registerTelegramReferral(payload: {
       quotaLimitReached = true;
       return { status: 'failed' };
     }
+    if (isClientOfflineError(error)) {
+      return { status: 'failed' };
+    }
 
     // Handle concurrent creation race cleanly
     const raceExisting = await getExistingReferralRecord(cleanInviteeTgId);
@@ -590,6 +623,9 @@ export async function fetchInvitedFriends(referrerTgId: string): Promise<CloudRe
   } catch (error) {
     if (isQuotaExceededError(error)) {
       quotaLimitReached = true;
+      return [];
+    }
+    if (isClientOfflineError(error)) {
       return [];
     }
     try {
@@ -628,6 +664,12 @@ export function subscribeToInvitedFriends(
     (error) => {
       if (isQuotaExceededError(error)) {
         quotaLimitReached = true;
+        return;
+      }
+      if (isClientOfflineError(error)) {
+        if (onError && error instanceof Error) {
+          onError(error);
+        }
         return;
       }
       try {
