@@ -903,7 +903,7 @@ function BuildMiningApp() {
   const telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent(
     uniqueReferralLink
   )}&text=${encodeURIComponent(
-    'Join Build Mining via my invite link and get +10 BUILD instantly!'
+    '\n\nJoin Build Mining via my invite link and get +10 BUILD instantly!'
   )}`;
 
   const myDisplayName = useMemo(() => {
@@ -3934,6 +3934,12 @@ function BuildMiningApp() {
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
+                      <h2 className="font-display text-sm font-bold text-white tracking-tight">
+                        Invited Friends
+                      </h2>
+                      <span className="font-mono-tabular text-xs font-bold text-sky-400">
+                        ({invitedFriends.length})
+                      </span>
                       {referralEmptyIconStage < 2 ? (
                         <img
                           src={
@@ -3955,12 +3961,6 @@ function BuildMiningApp() {
                           <UserPlus className="w-3.5 h-3.5" />
                         </div>
                       )}
-                      <h2 className="font-display text-sm font-bold text-white tracking-tight">
-                        Invited Friends
-                      </h2>
-                      <span className="font-mono-tabular text-xs font-bold text-sky-400">
-                        ({invitedFriends.length})
-                      </span>
                     </div>
 
                     <button
