@@ -36,6 +36,8 @@ const firestoreDatabaseId =
   import.meta.env.VITE_FIREBASE_DATABASE_ID ||
   'ai-studio-buildmining-f441e023-3613-4cb6-aa25-2fb8020dd874';
 
+export const ACTIVE_FIREBASE_TARGET = `${firebaseConfig.projectId}:${firestoreDatabaseId}`;
+
 const app = initializeApp(firebaseConfig);
 export const db =
   firestoreDatabaseId === '(default)'

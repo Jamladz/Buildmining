@@ -53,6 +53,7 @@ import {
   type BuildTokenMarketData,
 } from './lib/buildPrice';
 import {
+  ACTIVE_FIREBASE_TARGET,
   auth,
   createWithdrawalRequest,
   ensureMinerProfile,
@@ -501,6 +502,7 @@ interface ReferralPersistedState {
   referredBy: string | null;
   bonusClaimed: boolean;
   syncedToCloud: boolean;
+  syncedTarget: string | null;
 }
 
 function BuildMiningApp() {
@@ -521,12 +523,13 @@ function BuildMiningApp() {
           referredBy: typeof parsed.referredBy === 'string' ? parsed.referredBy : null,
           bonusClaimed: Boolean(parsed.bonusClaimed),
           syncedToCloud: Boolean(parsed.syncedToCloud),
+          syncedTarget: typeof parsed.syncedTarget === 'string' ? parsed.syncedTarget : null,
         };
       }
     } catch {
       // ignore storage errors
     }
-    return { referredBy: null, bonusClaimed: false, syncedToCloud: false };
+    return { referredBy: null, bonusClaimed: false, syncedToCloud: false, syncedTarget: null };
   });
   const [invitedFriends, setInvitedFriends] = useState<CloudReferralRecord[]>([]);
   const [loadingReferrals, setLoadingReferrals] = useState(false);
@@ -987,6 +990,7 @@ function BuildMiningApp() {
             referredBy: initialProfile.referredBy || prev.referredBy || null,
             bonusClaimed: true,
             syncedToCloud: prev.syncedToCloud,
+            syncedTarget: prev.syncedTarget,
           }));
         }
         setCloudProfileReady(true);
@@ -1040,17 +1044,20 @@ function BuildMiningApp() {
   // Register incoming Telegram referral atomically in Firestore (works natively for all Telegram users without Google sign-in)
   useEffect(() => {
     if (!tgInitialized || !myTelegramId) return;
-    if (referralState.syncedToCloud && referralState.bonusClaimed) return;
+    const isSyncedToActiveDb =
+      referralState.syncedToCloud && referralState.syncedTarget === ACTIVE_FIREBASE_TARGET;
+    if (isSyncedToActiveDb && referralState.bonusClaimed) return;
     if (referralProcessingRef.current) return;
 
     const incomingReferrerId = getIncomingReferrerTgId();
     const candidateReferrerId =
-      (!referralState.referredBy ? incomingReferrerId : referralState.referredBy) ||
+      (incomingReferrerId && incomingReferrerId !== myTelegramId ? incomingReferrerId : null) ||
+      referralState.referredBy ||
       incomingReferrerId;
 
     // If no referrer link detected, check once if this Telegram user already has a cloud referral lock
     if (!candidateReferrerId || candidateReferrerId === myTelegramId) {
-      if (!referralState.bonusClaimed && !referralState.syncedToCloud) {
+      if (!isSyncedToActiveDb) {
         let cancelled = false;
         void getExistingReferralRecord(myTelegramId).then((existing) => {
           if (cancelled || !existing) return;
@@ -1058,6 +1065,7 @@ function BuildMiningApp() {
             referredBy: existing.referrerTgId,
             bonusClaimed: true,
             syncedToCloud: true,
+            syncedTarget: ACTIVE_FIREBASE_TARGET,
           });
         });
         return () => {
@@ -1119,6 +1127,7 @@ function BuildMiningApp() {
             referredBy: confirmedReferrerId,
             bonusClaimed: true,
             syncedToCloud: true,
+            syncedTarget: ACTIVE_FIREBASE_TARGET,
           });
 
           try {
@@ -1148,6 +1157,7 @@ function BuildMiningApp() {
     referralState.referredBy,
     referralState.bonusClaimed,
     referralState.syncedToCloud,
+    referralState.syncedTarget,
   ]);
 
   // Helper to apply incoming invited friends list, cache locally, and credit +10 BUILD per newly invited friend idempotently
