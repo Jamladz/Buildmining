@@ -16,6 +16,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sekanedrmessaif@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -44,6 +51,12 @@ service cloud.firestore {
       return status is string &&
         status.size() <= 20 &&
         (status == 'idle' || status == 'ready_to_claim' || status == 'claimed');
+    }
+
+    function isValidWithdrawalStatus(status) {
+      return status is string &&
+        status.size() <= 20 &&
+        (status == 'pending' || status == 'processing' || status == 'completed' || status == 'rejected');
     }
 
     // 3. Validation Blueprint: MinerProfile (used on both create and update)
@@ -367,7 +380,7 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
-    // Validation Blueprint: WithdrawalRequest (append-only subcollection)
+    // Validation Blueprint: WithdrawalRequest (owner-scoped subcollection)
     function isValidWithdrawalRequest(data, userId) {
       return data.keys().hasAll(['uid', 'tonAddress', 'amount', 'status', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'tonAddress', 'amount', 'status', 'createdAt']) &&
@@ -380,10 +393,8 @@ service cloud.firestore {
         data.amount is number &&
         data.amount >= 10000 &&
         data.amount <= 1000000000 &&
-        data.status is string &&
-        data.status == 'pending' &&
-        data.createdAt is timestamp &&
-        data.createdAt == request.time;
+        isValidWithdrawalStatus(data.status) &&
+        data.createdAt is timestamp;
     }
 
     // Validation Blueprint: ReferralRecord (Telegram-native immutable atomic referral)
@@ -425,9 +436,113 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
-    // 5. Collection Rules: /miners/{userId}
-    match /miners/{userId} {
+    // Validation Blueprint: TelegramUserEntry (New users registry for admin panel)
+    function isValidTelegramUserEntry(data, expectedDocId) {
+      return data.keys().hasAll([
+          'tgDocId',
+          'telegramId',
+          'displayName',
+          'username',
+          'isPremium',
+          'referredBy',
+          'baseBalance',
+          'tonWallet',
+          'firstSeenAt',
+          'lastSeenAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tgDocId',
+          'telegramId',
+          'displayName',
+          'username',
+          'isPremium',
+          'referredBy',
+          'baseBalance',
+          'tonWallet',
+          'firstSeenAt',
+          'lastSeenAt'
+        ]) &&
+        isValidTelegramReferralDocId(data.tgDocId) &&
+        data.tgDocId == expectedDocId &&
+        isValidTgId(data.telegramId) &&
+        data.tgDocId == ('tg_' + data.telegramId) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 64 &&
+        data.username is string &&
+        data.username.size() <= 64 &&
+        data.isPremium is bool &&
+        data.referredBy is string &&
+        data.referredBy.size() <= 20 &&
+        data.baseBalance is number &&
+        data.baseBalance >= 0 &&
+        data.baseBalance <= 1000000000 &&
+        data.tonWallet is string &&
+        data.tonWallet.size() <= 128 &&
+        data.firstSeenAt is timestamp &&
+        data.lastSeenAt is timestamp;
+    }
+
+    // Validation Blueprint: GlobalWithdrawalRequest (Centralized admin withdrawal queue)
+    function isValidGlobalWithdrawalRequest(data, expectedRequestId) {
+      return data.keys().hasAll([
+          'requestId',
+          'telegramId',
+          'displayName',
+          'username',
+          'tonAddress',
+          'amount',
+          'status',
+          'txHash',
+          'adminNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId',
+          'telegramId',
+          'displayName',
+          'username',
+          'tonAddress',
+          'amount',
+          'status',
+          'txHash',
+          'adminNote',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.requestId) &&
+        data.requestId == expectedRequestId &&
+        isValidTgId(data.telegramId) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 64 &&
+        data.username is string &&
+        data.username.size() <= 64 &&
+        data.tonAddress is string &&
+        data.tonAddress.size() >= 20 &&
+        data.tonAddress.size() <= 128 &&
+        data.amount is number &&
+        data.amount >= 10000 &&
+        data.amount <= 1000000000 &&
+        isValidWithdrawalStatus(data.status) &&
+        data.txHash is string &&
+        data.txHash.size() <= 128 &&
+        data.adminNote is string &&
+        data.adminNote.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // 5. Collection Rules: /admins/{userId} (Read-only admin allowlist)
+    match /admins/{userId} {
       allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list, create, update, delete: if false;
+    }
+
+    // 6. Collection Rules: /miners/{userId}
+    match /miners/{userId} {
+      allow get: if isValidId(userId) && (isVerifiedOwner(userId) || isAdmin());
       allow list: if false;
       allow delete: if false;
 
@@ -437,35 +552,40 @@ service cloud.firestore {
         isFreshZeroMinerProfile(incoming());
 
       allow update: if isValidId(userId) &&
-        isVerifiedOwner(userId) &&
-        isValidMinerProfile(incoming(), userId) &&
-        preservesImmortalFields() &&
-        preservesTerminalStates() && (
-          isWithdrawBalanceAction() ||
-          (preservesNonDecreasingBalance() && (
-            isStartMiningAction() ||
-            isClaimMiningAction() ||
-            isDailyCheckinAction() ||
-            isMarkTelegramTaskReadyAction() ||
-            isClaimTelegramTaskAction() ||
-            isMarkWebsiteTaskReadyAction() ||
-            isClaimWebsiteTaskAction() ||
-            isClaimFreeStarterNftAction() ||
-            isClaimReferralNftAction() ||
-            isClaimReferralBonusAction() ||
-            isBoostPackAction() ||
-            isProfileMetaAction()
-          ))
+        isValidMinerProfile(incoming(), userId) && (
+          isAdmin() || (
+            isVerifiedOwner(userId) &&
+            preservesImmortalFields() &&
+            preservesTerminalStates() && (
+              isWithdrawBalanceAction() ||
+              (preservesNonDecreasingBalance() && (
+                isStartMiningAction() ||
+                isClaimMiningAction() ||
+                isDailyCheckinAction() ||
+                isMarkTelegramTaskReadyAction() ||
+                isClaimTelegramTaskAction() ||
+                isMarkWebsiteTaskReadyAction() ||
+                isClaimWebsiteTaskAction() ||
+                isClaimFreeStarterNftAction() ||
+                isClaimReferralNftAction() ||
+                isClaimReferralBonusAction() ||
+                isBoostPackAction() ||
+                isProfileMetaAction()
+              ))
+            )
+          )
         );
 
-      // 6. Subcollection Rules: /miners/{userId}/activity/{activityId} (Master Gate)
+      // Subcollection Rules: /miners/{userId}/activity/{activityId} (Master Gate)
       match /activity/{activityId} {
         allow get: if isValidId(userId) &&
           isValidId(activityId) &&
-          isVerifiedOwner(userId) &&
-          existing().uid == request.auth.uid &&
-          exists(/databases/$(database)/documents/miners/$(userId)) &&
-          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+          (isAdmin() || (
+            isVerifiedOwner(userId) &&
+            existing().uid == request.auth.uid &&
+            exists(/databases/$(database)/documents/miners/$(userId)) &&
+            get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid
+          ));
 
         allow list: if isValidId(userId) &&
           isVerifiedOwner(userId) &&
@@ -487,10 +607,12 @@ service cloud.firestore {
       match /withdrawals/{withdrawalId} {
         allow get: if isValidId(userId) &&
           isValidId(withdrawalId) &&
-          isVerifiedOwner(userId) &&
-          existing().uid == request.auth.uid &&
-          exists(/databases/$(database)/documents/miners/$(userId)) &&
-          get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
+          (isAdmin() || (
+            isVerifiedOwner(userId) &&
+            existing().uid == request.auth.uid &&
+            exists(/databases/$(database)/documents/miners/$(userId)) &&
+            get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid
+          ));
 
         allow list: if isValidId(userId) &&
           isVerifiedOwner(userId) &&
@@ -502,10 +624,22 @@ service cloud.firestore {
           isValidId(withdrawalId) &&
           isVerifiedOwner(userId) &&
           isValidWithdrawalRequest(incoming(), userId) &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/miners/$(userId)) &&
           get(/databases/$(database)/documents/miners/$(userId)).data.uid == request.auth.uid;
 
-        allow update, delete: if false;
+        allow update: if isValidId(userId) &&
+          isValidId(withdrawalId) &&
+          isAdmin() &&
+          isValidWithdrawalRequest(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().tonAddress == existing().tonAddress &&
+          incoming().amount == existing().amount &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+        allow delete: if false;
       }
     }
 
@@ -558,6 +692,73 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // 9. Collection Rules: /telegram_users/{tgDocId} (Telegram Mini App new users directory; read/list strictly admin-only)
+    match /telegram_users/{tgDocId} {
+      allow get: if isValidTelegramReferralDocId(tgDocId) && isAdmin();
+
+      allow list: if isAdmin() &&
+        request.query.limit != null &&
+        request.query.limit <= 100;
+
+      allow create: if isValidTelegramReferralDocId(tgDocId) &&
+        isValidTelegramUserEntry(incoming(), tgDocId) &&
+        incoming().firstSeenAt == request.time &&
+        incoming().lastSeenAt == request.time;
+
+      allow update: if isValidTelegramReferralDocId(tgDocId) &&
+        isValidTelegramUserEntry(incoming(), tgDocId) &&
+        incoming().tgDocId == existing().tgDocId &&
+        incoming().telegramId == existing().telegramId &&
+        incoming().firstSeenAt == existing().firstSeenAt &&
+        incoming().lastSeenAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'username',
+          'isPremium',
+          'referredBy',
+          'baseBalance',
+          'tonWallet',
+          'lastSeenAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // 10. Collection Rules: /withdrawal_requests/{requestId} (Global withdrawal confirmation queue; read/list/update strictly admin-only)
+    match /withdrawal_requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+
+      allow list: if isAdmin() &&
+        request.query.limit != null &&
+        request.query.limit <= 100;
+
+      allow create: if isValidId(requestId) &&
+        isValidGlobalWithdrawalRequest(incoming(), requestId) &&
+        incoming().status == 'pending' &&
+        incoming().txHash == '' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidGlobalWithdrawalRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().telegramId == existing().telegramId &&
+        incoming().tonAddress == existing().tonAddress &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'txHash',
+          'adminNote',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
     }
   }
 }

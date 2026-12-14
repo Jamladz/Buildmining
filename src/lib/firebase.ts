@@ -772,3 +772,375 @@ export async function fetchUserWithdrawals(uid: string): Promise<CloudWithdrawal
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+export const ADMIN_TELEGRAM_USERNAME = 'sekanedr_is';
+export const ADMIN_EMAIL = 'sekanedrmessaif@gmail.com';
+
+export function isTelegramAdminUsername(username: string | null | undefined): boolean {
+  if (!username) return false;
+  return username.replace(/^@/, '').trim().toLowerCase() === ADMIN_TELEGRAM_USERNAME;
+}
+
+export function isVerifiedAdminAuth(user: User | null | undefined): boolean {
+  if (!user || !user.email || !user.emailVerified) return false;
+  return user.email.trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+export interface CloudTelegramUserEntry {
+  tgDocId: string;
+  telegramId: string;
+  displayName: string;
+  username: string;
+  isPremium: boolean;
+  referredBy: string;
+  baseBalance: number;
+  tonWallet: string;
+  firstSeenAtMs: number;
+  lastSeenAtMs: number;
+}
+
+export interface CloudGlobalWithdrawalRecord {
+  requestId: string;
+  telegramId: string;
+  displayName: string;
+  username: string;
+  tonAddress: string;
+  amount: number;
+  status: 'pending' | 'processing' | 'completed' | 'rejected';
+  txHash: string;
+  adminNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+function mapTelegramUserDoc(docId: string, data: Record<string, unknown>): CloudTelegramUserEntry {
+  const rawFirst = data.firstSeenAt as { toMillis?: () => number } | undefined;
+  const rawLast = data.lastSeenAt as { toMillis?: () => number } | undefined;
+  const now = Date.now();
+  const firstSeenAtMs =
+    rawFirst && typeof rawFirst.toMillis === 'function' ? rawFirst.toMillis() : now;
+  const lastSeenAtMs =
+    rawLast && typeof rawLast.toMillis === 'function' ? rawLast.toMillis() : firstSeenAtMs;
+  return {
+    tgDocId: typeof data.tgDocId === 'string' ? data.tgDocId : docId,
+    telegramId: typeof data.telegramId === 'string' ? data.telegramId : docId.replace(/^tg_/, ''),
+    displayName: typeof data.displayName === 'string' ? data.displayName : 'Telegram User',
+    username: typeof data.username === 'string' ? data.username : '',
+    isPremium: Boolean(data.isPremium),
+    referredBy: typeof data.referredBy === 'string' ? data.referredBy : '',
+    baseBalance: typeof data.baseBalance === 'number' ? data.baseBalance : 0,
+    tonWallet: typeof data.tonWallet === 'string' ? data.tonWallet : '',
+    firstSeenAtMs,
+    lastSeenAtMs,
+  };
+}
+
+function mapGlobalWithdrawalDoc(
+  docId: string,
+  data: Record<string, unknown>
+): CloudGlobalWithdrawalRecord {
+  const rawCreated = data.createdAt as { toMillis?: () => number } | undefined;
+  const rawUpdated = data.updatedAt as { toMillis?: () => number } | undefined;
+  const now = Date.now();
+  const createdAtMs =
+    rawCreated && typeof rawCreated.toMillis === 'function' ? rawCreated.toMillis() : now;
+  const updatedAtMs =
+    rawUpdated && typeof rawUpdated.toMillis === 'function' ? rawUpdated.toMillis() : createdAtMs;
+  const rawStatus = data.status;
+  const status: CloudGlobalWithdrawalRecord['status'] =
+    rawStatus === 'processing' || rawStatus === 'completed' || rawStatus === 'rejected'
+      ? rawStatus
+      : 'pending';
+  return {
+    requestId: typeof data.requestId === 'string' ? data.requestId : docId,
+    telegramId: typeof data.telegramId === 'string' ? data.telegramId : '',
+    displayName: typeof data.displayName === 'string' ? data.displayName : 'Telegram Miner',
+    username: typeof data.username === 'string' ? data.username : '',
+    tonAddress: typeof data.tonAddress === 'string' ? data.tonAddress : '',
+    amount: typeof data.amount === 'number' ? data.amount : 0,
+    status,
+    txHash: typeof data.txHash === 'string' ? data.txHash : '',
+    adminNote: typeof data.adminNote === 'string' ? data.adminNote : '',
+    createdAtMs,
+    updatedAtMs,
+  };
+}
+
+export async function registerOrUpdateTelegramUser(payload: {
+  telegramId: string;
+  displayName: string;
+  username: string;
+  isPremium: boolean;
+  referredBy: string;
+  baseBalance: number;
+  tonWallet: string;
+}): Promise<boolean> {
+  if (quotaLimitReached) return false;
+  const cleanTgId = sanitizeTgId(payload.telegramId);
+  if (!cleanTgId) return false;
+
+  const tgDocId = `tg_${cleanTgId}`;
+  const path = `telegram_users/${tgDocId}`;
+  const ref = doc(db, 'telegram_users', tgDocId);
+
+  const mutableFields = {
+    displayName: sanitizeString(payload.displayName, 64) || 'Telegram Miner',
+    username: sanitizeString(payload.username, 64),
+    isPremium: Boolean(payload.isPremium),
+    referredBy: sanitizeTgId(payload.referredBy),
+    baseBalance: clampNumber(payload.baseBalance, 0, 1000000000),
+    tonWallet: sanitizeString(payload.tonWallet, 128),
+    lastSeenAt: serverTimestamp(),
+  };
+
+  try {
+    await updateDoc(ref, mutableFields);
+    return true;
+  } catch (updateError) {
+    if (isQuotaExceededError(updateError)) {
+      quotaLimitReached = true;
+      return false;
+    }
+    if (isClientOfflineError(updateError)) {
+      return false;
+    }
+
+    const code = (updateError as { code?: string })?.code ?? '';
+    const msg = updateError instanceof Error ? updateError.message : String(updateError);
+    const isNotFound =
+      code === 'not-found' ||
+      msg.includes('No document to update') ||
+      msg.includes('NOT_FOUND') ||
+      msg.includes('not-found');
+
+    if (!isNotFound) {
+      if (msg.includes('Missing or insufficient permissions')) {
+        return false;
+      }
+      try {
+        handleFirestoreError(updateError, OperationType.UPDATE, path);
+      } catch {
+        return false;
+      }
+    }
+
+    try {
+      await setDoc(ref, {
+        tgDocId,
+        telegramId: cleanTgId,
+        ...mutableFields,
+        firstSeenAt: serverTimestamp(),
+      });
+      return true;
+    } catch (createError) {
+      if (isQuotaExceededError(createError)) {
+        quotaLimitReached = true;
+        return false;
+      }
+      if (isClientOfflineError(createError)) {
+        return false;
+      }
+      const createMsg = createError instanceof Error ? createError.message : String(createError);
+      if (createMsg.includes('Missing or insufficient permissions')) {
+        return false;
+      }
+      try {
+        handleFirestoreError(createError, OperationType.CREATE, path);
+      } catch {
+        return false;
+      }
+    }
+  }
+}
+
+export async function submitGlobalWithdrawalRequest(payload: {
+  requestId?: string;
+  telegramId: string;
+  displayName: string;
+  username: string;
+  tonAddress: string;
+  amount: number;
+}): Promise<CloudGlobalWithdrawalRecord | null> {
+  if (quotaLimitReached) return null;
+  if (!Number.isFinite(payload.amount) || payload.amount < 10000) return null;
+  const cleanTgId = sanitizeTgId(payload.telegramId);
+  if (!cleanTgId) return null;
+
+  const cleanAddress = sanitizeString(payload.tonAddress, 128);
+  if (cleanAddress.length < 20) return null;
+
+  const requestId = sanitizeId(
+    payload.requestId || `wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  );
+  const path = `withdrawal_requests/${requestId}`;
+  const ref = doc(db, 'withdrawal_requests', requestId);
+  const cleanAmount = clampNumber(payload.amount, 10000, 1000000000);
+  const cleanName = sanitizeString(payload.displayName, 64) || 'Telegram Miner';
+  const cleanUsername = sanitizeString(payload.username, 64);
+
+  try {
+    await setDoc(ref, {
+      requestId,
+      telegramId: cleanTgId,
+      displayName: cleanName,
+      username: cleanUsername,
+      tonAddress: cleanAddress,
+      amount: cleanAmount,
+      status: 'pending',
+      txHash: '',
+      adminNote: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      requestId,
+      telegramId: cleanTgId,
+      displayName: cleanName,
+      username: cleanUsername,
+      tonAddress: cleanAddress,
+      amount: cleanAmount,
+      status: 'pending',
+      txHash: '',
+      adminNote: '',
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return null;
+    }
+    if (isClientOfflineError(error)) {
+      return null;
+    }
+    try {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    } catch {
+      return null;
+    }
+  }
+}
+
+export async function fetchAdminTelegramUsers(): Promise<CloudTelegramUserEntry[]> {
+  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return [];
+  const path = 'telegram_users';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapTelegramUserDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.firstSeenAtMs - a.firstSeenAtMs);
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeToAdminTelegramUsers(
+  onUpdate: (users: CloudTelegramUserEntry[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) {
+    return () => {};
+  }
+  const path = 'telegram_users';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const users = snap.docs
+        .map((d) => mapTelegramUserDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.firstSeenAtMs - a.firstSeenAtMs);
+      onUpdate(users);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
+}
+
+export async function fetchAdminWithdrawalRequests(): Promise<CloudGlobalWithdrawalRecord[]> {
+  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return [];
+  const path = 'withdrawal_requests';
+  try {
+    const q = query(collection(db, path), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapGlobalWithdrawalDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function subscribeToAdminWithdrawalRequests(
+  onUpdate: (records: CloudGlobalWithdrawalRecord[]) => void,
+  onError?: (error: Error) => void
+): Unsubscribe {
+  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) {
+    return () => {};
+  }
+  const path = 'withdrawal_requests';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const records = snap.docs
+        .map((d) => mapGlobalWithdrawalDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate(records);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) {
+          onError(wrapped);
+        }
+      }
+    }
+  );
+}
+
+export async function updateAdminWithdrawalStatus(
+  requestId: string,
+  status: CloudGlobalWithdrawalRecord['status'],
+  txHash = '',
+  adminNote = ''
+): Promise<boolean> {
+  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return false;
+  const safeId = sanitizeId(requestId);
+  const path = `withdrawal_requests/${safeId}`;
+  const ref = doc(db, 'withdrawal_requests', safeId);
+
+  try {
+    await updateDoc(ref, {
+      status,
+      txHash: sanitizeString(txHash, 128),
+      adminNote: sanitizeString(adminNote, 160),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    if (isQuotaExceededError(error)) {
+      quotaLimitReached = true;
+      return false;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+

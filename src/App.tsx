@@ -41,6 +41,7 @@ import {
   Hourglass,
   TrendingUp,
   TrendingDown,
+  ShieldCheck,
 } from 'lucide-react';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import './types/telegram';
@@ -60,16 +61,20 @@ import {
   fetchInvitedFriends,
   fetchUserWithdrawals,
   getExistingReferralRecord,
+  isTelegramAdminUsername,
   recordMinerActivity,
+  registerOrUpdateTelegramUser,
   registerTelegramReferral,
+  submitGlobalWithdrawalRequest,
   subscribeToInvitedFriends,
   updateMinerFields,
   type CloudReferralRecord,
   type CloudWithdrawalRecord,
 } from './lib/firebase';
+import { AdminPanel } from './components/AdminPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile' | 'contest';
+type MainTab = 'mining' | 'tasks' | 'referral' | 'nft' | 'profile' | 'contest' | 'admin';
 
 type BoostPackId = 1 | 2 | 3 | 4 | 5;
 type SheetPackId = 'free' | 'referral' | BoostPackId;
@@ -1066,6 +1071,58 @@ function BuildMiningApp() {
     }
     return firebaseUser?.displayName || 'Telegram Miner';
   }, [tgUser, firebaseUser?.displayName]);
+
+  const isTelegramAdmin = useMemo(
+    () => isTelegramAdminUsername(tgUser?.username),
+    [tgUser?.username]
+  );
+
+  // Register/refresh this Telegram user once per session in Firestore so the Admin Panel sees new users who opened the app
+  const telegramUserRegisteredRef = useRef(false);
+  useEffect(() => {
+    if (!tgInitialized || !myTelegramId || telegramUserRegisteredRef.current) return;
+    // Only record real Telegram Mini App sessions (avoids polluting with empty non-Telegram visits unless tgUser exists)
+    if (!tgUser && !window.Telegram?.WebApp?.initData) return;
+
+    const sessionKey = `build_mining_tg_user_synced_${ACTIVE_FIREBASE_TARGET}_${myTelegramId}`;
+    try {
+      if (sessionStorage.getItem(sessionKey) === '1') {
+        telegramUserRegisteredRef.current = true;
+        return;
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+
+    telegramUserRegisteredRef.current = true;
+    void registerOrUpdateTelegramUser({
+      telegramId: myTelegramId,
+      displayName: myDisplayName,
+      username: tgUser?.username ? `@${tgUser.username}` : '',
+      isPremium: Boolean(tgUser?.is_premium),
+      referredBy: referralState.referredBy || '',
+      baseBalance: Number(miningState.baseBalance.toFixed(4)),
+      tonWallet: userFriendlyAddress || '',
+    }).then((ok) => {
+      if (ok) {
+        try {
+          sessionStorage.setItem(sessionKey, '1');
+        } catch {
+          // ignore sessionStorage errors
+        }
+      } else {
+        telegramUserRegisteredRef.current = false;
+      }
+    });
+  }, [
+    tgInitialized,
+    myTelegramId,
+    tgUser,
+    myDisplayName,
+    referralState.referredBy,
+    miningState.baseBalance,
+    userFriendlyAddress,
+  ]);
 
   // Hydrate Firestore miner profile once on sign-in (single quota-efficient getDoc read)
   useEffect(() => {
@@ -2231,13 +2288,33 @@ function BuildMiningApp() {
         baseBalance: nextBalance,
       }));
 
+      const requestId = `wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       let createdRecord: CloudWithdrawalRecord = {
-        id: `wd_local_${Date.now()}`,
+        id: requestId,
         tonAddress: cleanAddress,
         amount: amountRounded,
         status: 'pending',
         createdAtMs: Date.now(),
       };
+
+      // Always submit to the centralized global withdrawal queue for Admin confirmation
+      const globalSubmitted = await submitGlobalWithdrawalRequest({
+        requestId,
+        telegramId: myTelegramId,
+        displayName: myDisplayName,
+        username: tgUser?.username ? `@${tgUser.username}` : '',
+        tonAddress: cleanAddress,
+        amount: amountRounded,
+      });
+      if (globalSubmitted) {
+        createdRecord = {
+          id: globalSubmitted.requestId,
+          tonAddress: globalSubmitted.tonAddress,
+          amount: globalSubmitted.amount,
+          status: globalSubmitted.status,
+          createdAtMs: globalSubmitted.createdAtMs,
+        };
+      }
 
       const uid = cloudProfileReady ? firebaseUser?.uid : undefined;
       if (uid) {
@@ -2254,7 +2331,7 @@ function BuildMiningApp() {
             `Withdraw to ${shortenTonAddress(cleanAddress)}`
           ),
         ]);
-        if (savedRecord) {
+        if (savedRecord && !globalSubmitted) {
           createdRecord = savedRecord;
         }
       }
@@ -2588,8 +2665,23 @@ function BuildMiningApp() {
               </div>
             </button>
 
-            {/* Side B: Two Frameless Custom Icon Images (no pages yet — to be added later) */}
+            {/* Side B: Admin Shield (strictly @sekanedr_is only) + Top Action Icons */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {isTelegramAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('medium');
+                    setActiveTab('admin');
+                  }}
+                  aria-label="Admin Panel"
+                  title="Admin Panel"
+                  className="min-w-[38px] min-h-[38px] rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 flex items-center justify-center text-amber-300 shadow-[0_0_16px_rgba(245,158,11,0.22)] transition-all duration-150 active:scale-90 cursor-pointer"
+                >
+                  <ShieldCheck className="w-5 h-5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => triggerHaptic('light')}
@@ -5526,6 +5618,33 @@ function BuildMiningApp() {
               {/* LOWER SECTION: App Dark Background with Rounded Top Corners — Uniform Slim Cards Stack */}
               <div className="relative z-10 -mt-6 flex-1 rounded-t-[28px] bg-[#070b14] border-t border-white/[0.08] px-4 pt-8 pb-8 shadow-[0_-14px_38px_rgba(0,0,0,0.5)]">
                 <div className="flex flex-col gap-7">
+                  {/* Admin Panel Shortcut Card — Strictly visible ONLY for Telegram username @sekanedr_is */}
+                  {isTelegramAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic('medium');
+                        setActiveTab('admin');
+                      }}
+                      className="w-full min-h-[68px] rounded-2xl bg-gradient-to-r from-amber-500/20 via-amber-400/12 to-orange-500/15 hover:from-amber-500/25 hover:to-orange-500/20 border border-amber-400/35 px-4 py-3 flex items-center justify-between gap-3 shadow-[0_10px_24px_-8px_rgba(245,158,11,0.3)] active:scale-[0.99] transition-all cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 text-left">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 shrink-0 shadow-md">
+                          <ShieldCheck className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-display text-sm font-bold text-white leading-tight">
+                            Admin Panel
+                          </p>
+                          <p className="text-[11px] text-amber-200/85 mt-0.5 truncate">
+                            New Users &amp; Withdrawal Confirmations
+                          </p>
+                        </div>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-amber-300 shrink-0" />
+                    </button>
+                  )}
+
                   {/* Blue BUILD Balance & Withdraw Card — Exact Same Slim Size as Owned NFT Cards */}
                   <div
                     role="button"
@@ -6090,6 +6209,16 @@ function BuildMiningApp() {
                 </button>
               </div>
             </section>
+          )}
+
+          {/* ADMIN PANEL: Strictly accessible ONLY for Telegram username @sekanedr_is */}
+          {activeTab === 'admin' && isTelegramAdmin && (
+            <AdminPanel
+              onBack={() => setActiveTab('mining')}
+              firebaseUser={firebaseUser}
+              authReady={authReady}
+              onTriggerHaptic={triggerHaptic}
+            />
           )}
         </main>
 

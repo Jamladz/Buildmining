@@ -236,7 +236,7 @@
     },
     "WithdrawalRequest": {
       "title": "Withdrawal Request",
-      "description": "Immutable append-only BUILD token withdrawal request submitted to a user-provided TON wallet address.",
+      "description": "Owner-scoped BUILD token withdrawal request submitted to a user-provided TON wallet address.",
       "type": "object",
       "properties": {
         "uid": {
@@ -254,12 +254,12 @@
         },
         "amount": {
           "type": "number",
-          "description": "Requested withdrawal amount in BUILD tokens."
+          "description": "Requested withdrawal amount in BUILD tokens (minimum 10,000 BUILD)."
         },
         "status": {
           "type": "string",
           "description": "Processing status of the withdrawal request.",
-          "enum": ["pending"],
+          "enum": ["pending", "processing", "completed", "rejected"],
           "maxLength": 20
         },
         "createdAt": {
@@ -269,6 +269,180 @@
         }
       },
       "required": ["uid", "tonAddress", "amount", "status", "createdAt"]
+    },
+    "TelegramUserEntry": {
+      "title": "Telegram User Entry",
+      "description": "Directory record of a Telegram Mini App user who opened Build Mining, readable as a list strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "tgDocId": {
+          "type": "string",
+          "description": "Deterministic document key tg_<telegramId>.",
+          "minLength": 4,
+          "maxLength": 23,
+          "pattern": "^tg_[0-9]+$"
+        },
+        "telegramId": {
+          "type": "string",
+          "description": "Numeric Telegram user ID.",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User's Telegram display name.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional Telegram @username handle.",
+          "maxLength": 64
+        },
+        "isPremium": {
+          "type": "boolean",
+          "description": "Whether the Telegram user has Telegram Premium."
+        },
+        "referredBy": {
+          "type": "string",
+          "description": "Optional numeric Telegram ID of the user who referred them.",
+          "maxLength": 20
+        },
+        "baseBalance": {
+          "type": "number",
+          "description": "Latest reported confirmed BUILD balance."
+        },
+        "tonWallet": {
+          "type": "string",
+          "description": "Optional connected TON wallet address.",
+          "maxLength": 128
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the user first opened the app."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the user's most recent app visit."
+        }
+      },
+      "required": [
+        "tgDocId",
+        "telegramId",
+        "displayName",
+        "username",
+        "isPremium",
+        "referredBy",
+        "baseBalance",
+        "tonWallet",
+        "firstSeenAt",
+        "lastSeenAt"
+      ]
+    },
+    "GlobalWithdrawalRequest": {
+      "title": "Global Withdrawal Request",
+      "description": "Centralized BUILD token withdrawal queue submitted by Telegram users and reviewed/confirmed strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Unique withdrawal request ID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "telegramId": {
+          "type": "string",
+          "description": "Numeric Telegram user ID of the requester.",
+          "minLength": 1,
+          "maxLength": 20,
+          "pattern": "^[0-9]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the requesting user.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "username": {
+          "type": "string",
+          "description": "Optional Telegram @username of the requesting user.",
+          "maxLength": 64
+        },
+        "tonAddress": {
+          "type": "string",
+          "description": "Destination TON wallet address entered by the user.",
+          "minLength": 20,
+          "maxLength": 128
+        },
+        "amount": {
+          "type": "number",
+          "description": "Requested BUILD withdrawal amount (minimum 10,000 BUILD)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Admin review status of the withdrawal request.",
+          "enum": ["pending", "processing", "completed", "rejected"],
+          "maxLength": 20
+        },
+        "txHash": {
+          "type": "string",
+          "description": "Optional TON transaction hash recorded by admin upon payout confirmation.",
+          "maxLength": 128
+        },
+        "adminNote": {
+          "type": "string",
+          "description": "Optional admin review note or rejection reason.",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the withdrawal was submitted."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest status update."
+        }
+      },
+      "required": [
+        "requestId",
+        "telegramId",
+        "displayName",
+        "username",
+        "tonAddress",
+        "amount",
+        "status",
+        "txHash",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "Admin Record",
+      "description": "Trusted admin allowlist document keyed by Firebase Auth UID (managed strictly out-of-band).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the authorized admin.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role label.",
+          "enum": ["admin"],
+          "maxLength": 20
+        }
+      },
+      "required": ["uid", "role"]
     }
   },
   "firestore": {
@@ -288,7 +462,7 @@
       "schema": {
         "$ref": "#/entities/WithdrawalRequest"
       },
-      "description": "Owner-scoped append-only ledger of BUILD withdrawal requests to TON wallets."
+      "description": "Owner-scoped ledger of BUILD withdrawal requests to TON wallets."
     },
     "/referrals/{referralId}": {
       "schema": {
@@ -301,6 +475,24 @@
         "$ref": "#/entities/ReferralRecord"
       },
       "description": "Per-referrer append-only invited friends ledger atomically paired with /referrals/tg_{inviteeTgId} via existsAfter/getAfter."
+    },
+    "/telegram_users/{tgDocId}": {
+      "schema": {
+        "$ref": "#/entities/TelegramUserEntry"
+      },
+      "description": "Telegram Mini App user visit registry keyed by tg_{telegramId}; list is strictly restricted to verified admins."
+    },
+    "/withdrawal_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalWithdrawalRequest"
+      },
+      "description": "Global withdrawal confirmation queue submitted by users and reviewed/confirmed strictly by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Trusted server-managed admin allowlist; client writes are strictly forbidden."
     }
   }
 }
