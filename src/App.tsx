@@ -6215,8 +6215,7 @@ function BuildMiningApp() {
           {activeTab === 'admin' && isTelegramAdmin && (
             <AdminPanel
               onBack={() => setActiveTab('mining')}
-              firebaseUser={firebaseUser}
-              authReady={authReady}
+              adminUsername={tgUser?.username || ''}
               onTriggerHaptic={triggerHaptic}
             />
           )}

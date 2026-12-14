@@ -398,6 +398,11 @@
           "description": "Optional admin review note or rejection reason.",
           "maxLength": 160
         },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Telegram username of the admin who reviewed the withdrawal request.",
+          "maxLength": 32
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

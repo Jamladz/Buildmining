@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -8,7 +7,6 @@ import {
   Clock,
   Copy,
   Loader2,
-  LogOut,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -18,13 +16,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  ADMIN_EMAIL,
   ADMIN_TELEGRAM_USERNAME,
   fetchAdminTelegramUsers,
   fetchAdminWithdrawalRequests,
-  isVerifiedAdminAuth,
-  signInWithGoogle,
-  signOutFirebase,
+  isTelegramAdminUsername,
   subscribeToAdminTelegramUsers,
   subscribeToAdminWithdrawalRequests,
   updateAdminWithdrawalStatus,
@@ -37,8 +32,7 @@ type WithdrawalFilter = 'all' | 'pending' | 'processing' | 'completed' | 'reject
 
 interface AdminPanelProps {
   onBack: () => void;
-  firebaseUser: FirebaseUser | null;
-  authReady: boolean;
+  adminUsername: string;
   onTriggerHaptic: (style?: 'light' | 'medium' | 'heavy') => void;
 }
 
@@ -79,8 +73,7 @@ function getInitials(name: string): string {
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   onBack,
-  firebaseUser,
-  authReady,
+  adminUsername,
   onTriggerHaptic,
 }) => {
   const [subTab, setSubTab] = useState<AdminSubTab>('users');
@@ -89,8 +82,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [users, setUsers] = useState<CloudTelegramUserEntry[]>([]);
   const [withdrawals, setWithdrawals] = useState<CloudGlobalWithdrawalRecord[]>([]);
   const [loading, setLoading] = useState(false);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -105,7 +96,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     message: string;
   } | null>(null);
 
-  const isAdminVerified = isVerifiedAdminAuth(firebaseUser);
+  const isAdminVerified = isTelegramAdminUsername(adminUsername);
 
   const showToast = useCallback((type: 'success' | 'error', message: string) => {
     setActionToast({ type, message });
@@ -139,9 +130,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     [onTriggerHaptic]
   );
 
-  // Live subscriptions when verified admin is signed in
+  // Live subscriptions directly verified by Telegram username @sekanedr_is
   useEffect(() => {
-    if (!authReady || !isAdminVerified) return;
+    if (!isAdminVerified) return;
 
     setLoading(true);
     setPermissionError(null);
@@ -155,6 +146,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     };
 
     const unsubUsers = subscribeToAdminTelegramUsers(
+      adminUsername,
       (list) => {
         setUsers(list);
         setPermissionError(null);
@@ -173,6 +165,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
 
     const unsubWithdrawals = subscribeToAdminWithdrawalRequests(
+      adminUsername,
       (list) => {
         setWithdrawals(list);
         setPermissionError(null);
@@ -194,7 +187,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       unsubUsers();
       unsubWithdrawals();
     };
-  }, [authReady, isAdminVerified]);
+  }, [adminUsername, isAdminVerified]);
 
   const handleRefresh = useCallback(async () => {
     if (!isAdminVerified) return;
@@ -203,8 +196,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPermissionError(null);
     try {
       const [nextUsers, nextWithdrawals] = await Promise.all([
-        fetchAdminTelegramUsers(),
-        fetchAdminWithdrawalRequests(),
+        fetchAdminTelegramUsers(adminUsername),
+        fetchAdminWithdrawalRequests(adminUsername),
       ]);
       setUsers(nextUsers);
       setWithdrawals(nextWithdrawals);
@@ -218,42 +211,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isAdminVerified, onTriggerHaptic]);
-
-  const handleAdminSignIn = async () => {
-    onTriggerHaptic('medium');
-    setAuthLoading(true);
-    setAuthError(null);
-    try {
-      const signedInUser = await signInWithGoogle();
-      if (signedInUser && !isVerifiedAdminAuth(signedInUser)) {
-        setAuthError(
-          `Signed in as ${signedInUser.email || 'unknown'}. Please use ${ADMIN_EMAIL}.`
-        );
-      }
-    } catch (err) {
-      const code = (err as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request') {
-        setAuthError(
-          'Google sign-in popup was blocked by this WebView. Try opening the app in Telegram Desktop or Chrome to verify.'
-        );
-      } else if (code !== 'auth/popup-closed-by-user') {
-        setAuthError('Could not verify Google admin account. Please try again.');
-      }
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleAdminSignOut = async () => {
-    onTriggerHaptic('light');
-    try {
-      await signOutFirebase();
-      setAuthError(null);
-    } catch {
-      // ignore sign-out errors
-    }
-  };
+  }, [adminUsername, isAdminVerified, onTriggerHaptic]);
 
   const openReviewDrawer = (
     record: CloudGlobalWithdrawalRecord,
@@ -284,6 +242,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setSubmittingId(record.requestId);
     try {
       const ok = await updateAdminWithdrawalStatus(
+        adminUsername,
         record.requestId,
         nextStatus,
         txHash.trim(),
@@ -390,25 +349,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {isAdminVerified && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleRefresh()}
-                disabled={loading}
-                aria-label="Refresh admin data"
-                className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer"
-              >
-                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-amber-400' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleAdminSignOut()}
-                aria-label="Sign out admin"
-                className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.08] hover:border-rose-400/30 flex items-center justify-center text-slate-300 hover:text-rose-300 transition-all active:scale-95 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={loading}
+              aria-label="Refresh admin data"
+              className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] flex items-center justify-center text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-amber-400' : ''}`} />
+            </button>
           )}
         </div>
       </div>
@@ -431,60 +380,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      {/* Admin Verification Gate */}
+      {/* Telegram Username Gate (@sekanedr_is only) */}
       {!isAdminVerified ? (
-        <div className="rounded-3xl bg-[#0b1120] border border-amber-400/20 p-6 flex flex-col items-center text-center space-y-4 shadow-[0_18px_48px_rgba(0,0,0,0.45)]">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 shadow-[0_12px_30px_rgba(245,158,11,0.35)]">
-            <ShieldCheck className="w-8 h-8" />
+        <div className="rounded-3xl bg-[#0b1120] border border-rose-400/20 p-6 flex flex-col items-center text-center space-y-3 shadow-[0_18px_48px_rgba(0,0,0,0.45)]">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-400/30 flex items-center justify-center text-rose-300">
+            <ShieldCheck className="w-7 h-7" />
           </div>
-
-          <div className="space-y-1.5">
-            <h2 className="font-display text-base font-bold text-white">
-              Verify Admin Access
-            </h2>
-            <p className="text-xs text-slate-300/90 leading-relaxed max-w-[280px]">
-              Sign in with your verified admin Google account (
-              <span className="text-amber-300 font-medium">{ADMIN_EMAIL}</span>) to load new users
-              and confirm withdrawal payouts securely.
-            </p>
-          </div>
-
-          {authError && (
-            <p className="w-full rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
-              {authError}
-            </p>
-          )}
-
-          <div className="w-full space-y-2 pt-1">
-            <button
-              type="button"
-              onClick={() => void handleAdminSignIn()}
-              disabled={authLoading}
-              className="w-full min-h-[50px] px-5 py-3 rounded-2xl font-display font-bold text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 shadow-[0_10px_28px_-4px_rgba(245,158,11,0.45)] active:scale-[0.98] transition-all disabled:opacity-65 cursor-pointer"
-            >
-              {authLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>Verifying...</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  <span>Sign in with Google</span>
-                </>
-              )}
-            </button>
-
-            {firebaseUser && !isAdminVerified && (
-              <button
-                type="button"
-                onClick={() => void handleAdminSignOut()}
-                className="w-full min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-white/[0.04] transition-all cursor-pointer"
-              >
-                Switch Account ({firebaseUser.email})
-              </button>
-            )}
-          </div>
+          <h2 className="font-display text-base font-bold text-white">Restricted Access</h2>
+          <p className="text-xs text-slate-400 leading-relaxed max-w-[260px]">
+            This Admin Panel is restricted exclusively to Telegram account{' '}
+            <span className="text-amber-300 font-semibold">@{ADMIN_TELEGRAM_USERNAME}</span>.
+          </p>
         </div>
       ) : (
         <>

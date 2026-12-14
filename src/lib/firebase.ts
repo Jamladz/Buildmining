@@ -1022,8 +1022,10 @@ export async function submitGlobalWithdrawalRequest(payload: {
   }
 }
 
-export async function fetchAdminTelegramUsers(): Promise<CloudTelegramUserEntry[]> {
-  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return [];
+export async function fetchAdminTelegramUsers(
+  adminUsername: string | null | undefined
+): Promise<CloudTelegramUserEntry[]> {
+  if (quotaLimitReached || !isTelegramAdminUsername(adminUsername)) return [];
   const path = 'telegram_users';
   try {
     const q = query(collection(db, path), limit(100));
@@ -1041,10 +1043,11 @@ export async function fetchAdminTelegramUsers(): Promise<CloudTelegramUserEntry[
 }
 
 export function subscribeToAdminTelegramUsers(
+  adminUsername: string | null | undefined,
   onUpdate: (users: CloudTelegramUserEntry[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
-  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) {
+  if (quotaLimitReached || !isTelegramAdminUsername(adminUsername)) {
     return () => {};
   }
   const path = 'telegram_users';
@@ -1069,8 +1072,10 @@ export function subscribeToAdminTelegramUsers(
   );
 }
 
-export async function fetchAdminWithdrawalRequests(): Promise<CloudGlobalWithdrawalRecord[]> {
-  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return [];
+export async function fetchAdminWithdrawalRequests(
+  adminUsername: string | null | undefined
+): Promise<CloudGlobalWithdrawalRecord[]> {
+  if (quotaLimitReached || !isTelegramAdminUsername(adminUsername)) return [];
   const path = 'withdrawal_requests';
   try {
     const q = query(collection(db, path), limit(100));
@@ -1088,10 +1093,11 @@ export async function fetchAdminWithdrawalRequests(): Promise<CloudGlobalWithdra
 }
 
 export function subscribeToAdminWithdrawalRequests(
+  adminUsername: string | null | undefined,
   onUpdate: (records: CloudGlobalWithdrawalRecord[]) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
-  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) {
+  if (quotaLimitReached || !isTelegramAdminUsername(adminUsername)) {
     return () => {};
   }
   const path = 'withdrawal_requests';
@@ -1117,12 +1123,13 @@ export function subscribeToAdminWithdrawalRequests(
 }
 
 export async function updateAdminWithdrawalStatus(
+  adminUsername: string | null | undefined,
   requestId: string,
   status: CloudGlobalWithdrawalRecord['status'],
   txHash = '',
   adminNote = ''
 ): Promise<boolean> {
-  if (quotaLimitReached || !isVerifiedAdminAuth(auth.currentUser)) return false;
+  if (quotaLimitReached || !isTelegramAdminUsername(adminUsername)) return false;
   const safeId = sanitizeId(requestId);
   const path = `withdrawal_requests/${safeId}`;
   const ref = doc(db, 'withdrawal_requests', safeId);
@@ -1132,6 +1139,7 @@ export async function updateAdminWithdrawalStatus(
       status,
       txHash: sanitizeString(txHash, 128),
       adminNote: sanitizeString(adminNote, 160),
+      reviewedBy: ADMIN_TELEGRAM_USERNAME,
       updatedAt: serverTimestamp(),
     });
     return true;
@@ -1143,4 +1151,5 @@ export async function updateAdminWithdrawalStatus(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
 

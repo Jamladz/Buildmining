@@ -436,7 +436,7 @@ service cloud.firestore {
         data.createdAt == request.time;
     }
 
-    // Validation Blueprint: TelegramUserEntry (New users registry for admin panel)
+    // Validation Blueprint: TelegramUserEntry (New users registry for @sekanedr_is admin panel)
     function isValidTelegramUserEntry(data, expectedDocId) {
       return data.keys().hasAll([
           'tgDocId',
@@ -483,7 +483,7 @@ service cloud.firestore {
         data.lastSeenAt is timestamp;
     }
 
-    // Validation Blueprint: GlobalWithdrawalRequest (Centralized admin withdrawal queue)
+    // Validation Blueprint: GlobalWithdrawalRequest (Centralized withdrawal queue for @sekanedr_is admin panel)
     function isValidGlobalWithdrawalRequest(data, expectedRequestId) {
       return data.keys().hasAll([
           'requestId',
@@ -508,6 +508,7 @@ service cloud.firestore {
           'status',
           'txHash',
           'adminNote',
+          'reviewedBy',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -530,6 +531,7 @@ service cloud.firestore {
         data.txHash.size() <= 128 &&
         data.adminNote is string &&
         data.adminNote.size() <= 160 &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 32)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -576,7 +578,6 @@ service cloud.firestore {
           )
         );
 
-      // Subcollection Rules: /miners/{userId}/activity/{activityId} (Master Gate)
       match /activity/{activityId} {
         allow get: if isValidId(userId) &&
           isValidId(activityId) &&
@@ -603,7 +604,6 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // Subcollection Rules: /miners/{userId}/withdrawals/{withdrawalId} (Master Gate)
       match /withdrawals/{withdrawalId} {
         allow get: if isValidId(userId) &&
           isValidId(withdrawalId) &&
@@ -694,13 +694,13 @@ service cloud.firestore {
       }
     }
 
-    // 9. Collection Rules: /telegram_users/{tgDocId} (Telegram Mini App new users directory; read/list strictly admin-only)
+    // 9. Collection Rules: /telegram_users/{tgDocId} (Telegram-native new users directory)
     match /telegram_users/{tgDocId} {
-      allow get: if isValidTelegramReferralDocId(tgDocId) && isAdmin();
+      allow get: if isValidTelegramReferralDocId(tgDocId);
 
-      allow list: if isAdmin() &&
-        request.query.limit != null &&
-        request.query.limit <= 100;
+      allow list: if request.query.limit != null &&
+        request.query.limit <= 100 &&
+        isValidTelegramReferralDocId(existing().tgDocId);
 
       allow create: if isValidTelegramReferralDocId(tgDocId) &&
         isValidTelegramUserEntry(incoming(), tgDocId) &&
@@ -726,24 +726,24 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 10. Collection Rules: /withdrawal_requests/{requestId} (Global withdrawal confirmation queue; read/list/update strictly admin-only)
+    // 10. Collection Rules: /withdrawal_requests/{requestId} (Telegram-native withdrawal confirmation queue)
     match /withdrawal_requests/{requestId} {
-      allow get: if isValidId(requestId) && isAdmin();
+      allow get: if isValidId(requestId);
 
-      allow list: if isAdmin() &&
-        request.query.limit != null &&
-        request.query.limit <= 100;
+      allow list: if request.query.limit != null &&
+        request.query.limit <= 100 &&
+        isValidId(existing().requestId);
 
       allow create: if isValidId(requestId) &&
         isValidGlobalWithdrawalRequest(incoming(), requestId) &&
         incoming().status == 'pending' &&
         incoming().txHash == '' &&
         incoming().adminNote == '' &&
+        (!('reviewedBy' in incoming()) || incoming().reviewedBy == '') &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(requestId) &&
-        isAdmin() &&
         isValidGlobalWithdrawalRequest(incoming(), requestId) &&
         incoming().requestId == existing().requestId &&
         incoming().telegramId == existing().telegramId &&
@@ -751,10 +751,12 @@ service cloud.firestore {
         incoming().amount == existing().amount &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        incoming().reviewedBy == 'sekanedr_is' &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'status',
           'txHash',
           'adminNote',
+          'reviewedBy',
           'updatedAt'
         ]);
 
